@@ -27,7 +27,7 @@ Most modern macOS utilities suffer from feature creep: multi-gigabyte Electron r
 | [**PortPulse**](tools/portpulse/) | Monitor TCP listening ports, process owners and non-loopback bindings; optional safe SIGTERM after confirmation. | MVP (v0.1) |
 | [**LLMPulse**](tools/llmpulse/) | Track native Codex, Claude Code and Antigravity quota windows and reset countdowns from the macOS menu bar. | MVP (v0.1) |
 
-| [**WhatsPulse**](tools/whatspulse/) | Opt-in native menu bar wrapper for WhatsApp Web using WKWebView. | Experimental (v0.1; live linking and messaging pending) |
+| [**WhatsPulse**](tools/whatspulse/) | Opt-in native menu bar wrapper for WhatsApp Web using WKWebView. | Experimental (v0.2; live validation pending) |
 
 *More tools (AI VRAM monitor and sleep toggles) are planned.*
 
@@ -123,4 +123,4 @@ PortPulse runs entirely in the menu bar and polls TCP listeners every 5 seconds.
 
 ## WhatsPulse (experimental)
 
-Install and launch separately with `make refresh-whatspulse`, and run native build and navigation tests with `make test-whatspulse`. Uses a persistent WebKit store and the official WhatsApp Web interface. Not included in aggregate installation until validated. See [WhatsPulse](tools/whatspulse/README.md).
+Install and launch separately with `make refresh-whatspulse`, and run native build and navigation tests with `make test-whatspulse`. Uses a persistent WebKit store and the official WhatsApp Web interface, with a best-effort unread indicator, opt-in private notifications, compact mode and quick reply focus. Use `make enable-whatspulse-login` for GUI login launch. Not included in aggregate installation until validated. See [WhatsPulse](tools/whatspulse/README.md).
