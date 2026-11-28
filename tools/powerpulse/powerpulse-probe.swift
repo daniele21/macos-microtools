@@ -173,7 +173,7 @@ private final class EnergyProbe {
 
 // AppleSMC read-only commands: selector 2, key-info (9), read (5).
 // Explicit wire layout (80 bytes) avoids Swift struct padding differences.
-private final class SMCProbe {
+final class SMCProbe {
     private var connection: io_connect_t = 0
     private(set) var status = "service_unavailable"
     init() {
@@ -271,32 +271,40 @@ func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
     exit(2)
 }
-let args = Array(CommandLine.arguments.dropFirst())
-if args == ["--self-test"] {
-    guard selfTest() else { fail("PowerPulse self-test failed") }
-    print("PowerPulse self-test passed")
-} else if args == ["--help"] {
-    print("Usage: powerpulse-probe [--samples 1...60] [--interval 0.25...10] | --self-test")
-} else {
-    var count = 3, interval = 1.0, index = 0
-    while index < args.count {
-        guard index + 1 < args.count else { fail("Missing argument value") }
-        switch args[index] {
-        case "--samples":
-            guard let n = Int(args[index+1]), (1...60).contains(n) else { fail("Invalid sample count") }; count = n
-        case "--interval":
-            guard let s = Double(args[index+1]), s.isFinite, (0.25...10).contains(s) else { fail("Invalid interval") }; interval = s
-        default: fail("Unknown argument: \(args[index])")
+#if !POWERPULSE_APP
+@main
+struct ProbeMain {
+    static func main() {
+        let args = Array(CommandLine.arguments.dropFirst())
+        if args == ["--self-test"] {
+            guard selfTest() else { fail("PowerPulse self-test failed") }
+            print("PowerPulse self-test passed")
+        } else if args == ["--help"] {
+            print("Usage: powerpulse-probe [--samples 1...60] [--interval 0.25...10] | --self-test")
+        } else {
+            var count = 3, interval = 1.0, index = 0
+            while index < args.count {
+                guard index + 1 < args.count else { fail("Missing argument value") }
+                switch args[index] {
+                case "--samples":
+                    guard let n = Int(args[index+1]), (1...60).contains(n) else { fail("Invalid sample count") }; count = n
+                case "--interval":
+                    guard let s = Double(args[index+1]), s.isFinite, (0.25...10).contains(s) else { fail("Invalid interval") }; interval = s
+                default: fail("Unknown argument: \(args[index])")
+                }
+                index += 2
+            }
+            #if os(macOS) && arch(arm64)
+            let report = runProbe(count: count, interval: interval)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            do { let data = try encoder.encode(report); FileHandle.standardOutput.write(data); print("") }
+            catch { fail("JSON encoding failed: \(error)") }
+            #else
+            fail("Hardware probe requires native Apple Silicon macOS; --self-test is portable.")
+            #endif
         }
-        index += 2
+        
     }
-    #if os(macOS) && arch(arm64)
-    let report = runProbe(count: count, interval: interval)
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    do { let data = try encoder.encode(report); FileHandle.standardOutput.write(data); print("") }
-    catch { fail("JSON encoding failed: \(error)") }
-    #else
-    fail("Hardware probe requires native Apple Silicon macOS; --self-test is portable.")
-    #endif
 }
+#endif
