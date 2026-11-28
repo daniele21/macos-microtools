@@ -27,6 +27,8 @@ Most modern macOS utilities suffer from feature creep: multi-gigabyte Electron r
 | [**PortPulse**](tools/portpulse/) | Monitor TCP listening ports, process owners and non-loopback bindings; optional safe SIGTERM after confirmation. | MVP (v0.1) |
 | [**LLMPulse**](tools/llmpulse/) | Track native Codex, Claude Code and Antigravity quota windows and reset countdowns from the macOS menu bar. | MVP (v0.1) |
 
+| [**WhatsPulse**](tools/whatspulse/) | Opt-in native menu bar wrapper for WhatsApp Web using WKWebView. | Experimental (v0.1; live linking and messaging pending) |
+
 *More tools (AI VRAM monitor and sleep toggles) are planned.*
 
 ---
@@ -118,3 +120,7 @@ DisplayPulse supports optional m1ddc for real hardware brightness and a built-in
 ## PortPulse
 
 PortPulse runs entirely in the menu bar and polls TCP listeners every 5 seconds. An orange icon identifies non-loopback bindings (not necessarily Internet-accessible). Open its popover to search, filter, copy details or safely request SIGTERM with confirmation and process revalidation. Use `make test-portpulse`, `make install-portpulse`, `make refresh-portpulse`, and `make enable-portpulse-login` to start automatically at GUI login. See [PortPulse](tools/portpulse/README.md) for safety limitations.
+
+## WhatsPulse (experimental)
+
+Install and launch separately with `make refresh-whatspulse`, and run native build and navigation tests with `make test-whatspulse`. Uses a persistent WebKit store and the official WhatsApp Web interface. Not included in aggregate installation until validated. See [WhatsPulse](tools/whatspulse/README.md).
