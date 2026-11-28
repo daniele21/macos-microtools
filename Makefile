@@ -196,13 +196,17 @@ uninstall-displaypulse:
 # PortPulse: TCP listener monitor; macOS AppKit app that lives only in the menu bar.
 .PHONY: build-portpulse install-portpulse refresh-portpulse test-portpulse uninstall-portpulse enable-portpulse-login disable-portpulse-login status-portpulse-login
 
-bin/PortPulse.app/Contents/MacOS/PortPulse: tools/portpulse/portpulse.swift tools/portpulse/Info.plist | bin
+PORTPULSE_DEPLOYMENT_TARGET = 13.0
+PORTPULSE_SWIFT_TARGET = $(shell uname -m)-apple-macosx$(PORTPULSE_DEPLOYMENT_TARGET)
+
+bin/PortPulse.app/Contents/MacOS/PortPulse: tools/portpulse/portpulse.swift tools/portpulse/Info.plist Makefile | bin
 	mkdir -p bin/PortPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -framework AppKit tools/portpulse/portpulse.swift -o bin/PortPulse.app/Contents/MacOS/PortPulse
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(PORTPULSE_SWIFT_TARGET) -framework AppKit tools/portpulse/portpulse.swift -o bin/PortPulse.app/Contents/MacOS/PortPulse
 	cp tools/portpulse/Info.plist bin/PortPulse.app/Contents/Info.plist
-	-codesign --force --sign - bin/PortPulse.app
+	codesign --force --sign - bin/PortPulse.app
 
 build-portpulse: bin/PortPulse.app/Contents/MacOS/PortPulse
+	@/bin/bash tools/portpulse/check-compatibility.sh bin/PortPulse.app
 
 install-portpulse: build-portpulse
 	mkdir -p $(HOME)/.local/opt
@@ -212,14 +216,16 @@ install-portpulse: build-portpulse
 
 refresh-portpulse:
 	$(MAKE) -B build-portpulse
-	@pkill -x PortPulse 2>/dev/null || true
+	@/bin/bash tools/portpulse/refresh.sh stop
 	$(MAKE) install-portpulse
-	@open -n "$(HOME)/.local/opt/PortPulse.app"
+	@/bin/bash tools/portpulse/refresh.sh start
 
 test-portpulse: | bin
 	$(SWIFTC) -parse-as-library -D PORTPULSE_TEST tools/portpulse/portpulse.swift tools/portpulse/tests/main.swift -o bin/portpulse-tests
 	./bin/portpulse-tests
 	@/bin/bash -n tools/portpulse/login-item.sh
+	@/bin/bash -n tools/portpulse/refresh.sh
+	@/bin/bash -n tools/portpulse/check-compatibility.sh
 	@if [ "$$(uname -s)" = Darwin ]; then \
 		$(MAKE) -B build-portpulse; \
 		plutil -lint bin/PortPulse.app/Contents/Info.plist; \
