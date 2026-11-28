@@ -314,3 +314,32 @@ disable-llmpulse-login:
 
 status-llmpulse-login:
 	@/bin/bash tools/llmpulse/login-item.sh status
+
+# PulseHub: standalone desktop launcher, not a menu-bar status item.
+.PHONY: build-pulsehub install-pulsehub refresh-pulsehub test-pulsehub
+PULSEHUB_TARGET = $(shell uname -m)-apple-macosx13.0
+PULSEHUB_SOURCES = tools/pulsehub/ToolSpec.swift tools/pulsehub/pulsehub.swift
+
+bin/PulseHub.app/Contents/MacOS/PulseHub: $(PULSEHUB_SOURCES) tools/pulsehub/Info.plist | bin
+	mkdir -p bin/PulseHub.app/Contents/MacOS
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(PULSEHUB_TARGET) -framework AppKit -framework SwiftUI -framework Combine $(PULSEHUB_SOURCES) -o $@
+	cp tools/pulsehub/Info.plist bin/PulseHub.app/Contents/Info.plist
+	codesign --force --sign - bin/PulseHub.app
+
+build-pulsehub: bin/PulseHub.app/Contents/MacOS/PulseHub
+
+install-pulsehub: build-pulsehub
+	mkdir -p "$(HOME)/Applications"
+	ditto bin/PulseHub.app "$(HOME)/Applications/PulseHub.app"
+
+refresh-pulsehub:
+	$(MAKE) -B build-pulsehub
+	@osascript -e 'if application "PulseHub" is running then tell application "PulseHub" to quit'
+	@sleep 1
+	$(MAKE) install-pulsehub
+	open "$(HOME)/Applications/PulseHub.app"
+
+test-pulsehub: | bin
+	$(SWIFTC) tools/pulsehub/ToolSpec.swift tools/pulsehub/tests/main.swift -o bin/pulsehub-tests
+	./bin/pulsehub-tests
+	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-pulsehub && plutil -lint bin/PulseHub.app/Contents/Info.plist && codesign --verify --strict bin/PulseHub.app && test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/PulseHub.app/Contents/Info.plist)" = false; fi
