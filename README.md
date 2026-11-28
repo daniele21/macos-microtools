@@ -26,7 +26,6 @@ Most modern macOS utilities suffer from feature creep: multi-gigabyte Electron r
 | [**DisplayPulse**](tools/displaypulse/) | Hardware DDC/CI brightness test and fallback per-screen software dimmer in the menu bar. | MVP (v0.1; Atlantis hardware probe pending) |
 | [**PortPulse**](tools/portpulse/) | Monitor TCP listening ports, process owners and non-loopback bindings; optional safe SIGTERM after confirmation. | MVP (v0.1) |
 | [**LLMPulse**](tools/llmpulse/) | Track native Codex, Claude Code and Antigravity quota windows and reset countdowns from the macOS menu bar. | MVP (v0.1) |
-
 | [**LinkedInPulse**](tools/linkedinpulse/) | View LinkedIn notifications, messages and network in a native WebKit menu-bar panel; optional unread dot. | MVP (live badge unverified) |
 
 *More tools (AI VRAM monitor and sleep toggles) are planned.*
