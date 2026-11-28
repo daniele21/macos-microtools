@@ -314,3 +314,60 @@ disable-llmpulse-login:
 
 status-llmpulse-login:
 	@/bin/bash tools/llmpulse/login-item.sh status
+
+# PowerPulse phase 0: explicit opt-in hardware probe, not installed by default.
+.PHONY: build-powerpulse-probe test-powerpulse-probe probe-powerpulse
+
+bin/powerpulse-probe: tools/powerpulse/powerpulse-probe.swift | bin
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -framework IOKit tools/powerpulse/powerpulse-probe.swift -o bin/powerpulse-probe
+
+build-powerpulse-probe: bin/powerpulse-probe
+
+test-powerpulse-probe: build-powerpulse-probe
+	./bin/powerpulse-probe --self-test
+
+probe-powerpulse: build-powerpulse-probe
+	./bin/powerpulse-probe
+
+# PowerPulse: native menu bar + SQLite history, explicit opt-in.
+.PHONY: build-powerpulse install-powerpulse refresh-powerpulse test-powerpulse uninstall-powerpulse
+POWERPULSE_SOURCES = tools/powerpulse/powerpulse-probe.swift tools/powerpulse/PowerStore.swift tools/powerpulse/powerpulse.swift
+POWERPULSE_TARGET = $(shell uname -m)-apple-macosx13.0
+
+bin/PowerPulse.app/Contents/MacOS/PowerPulse: $(POWERPULSE_SOURCES) tools/powerpulse/Info.plist | bin
+	mkdir -p bin/PowerPulse.app/Contents/MacOS
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -D POWERPULSE_APP -target $(POWERPULSE_TARGET) -framework AppKit -framework IOKit -lsqlite3 $(POWERPULSE_SOURCES) -o bin/PowerPulse.app/Contents/MacOS/PowerPulse
+	cp tools/powerpulse/Info.plist bin/PowerPulse.app/Contents/Info.plist
+	codesign --force --sign - bin/PowerPulse.app
+
+build-powerpulse: bin/PowerPulse.app/Contents/MacOS/PowerPulse
+
+test-powerpulse: test-powerpulse-probe build-powerpulse
+	/bin/bash -n tools/powerpulse/login-item.sh
+	bin/PowerPulse.app/Contents/MacOS/PowerPulse --self-test
+	plutil -lint bin/PowerPulse.app/Contents/Info.plist
+
+install-powerpulse: build-powerpulse
+	mkdir -p "$(HOME)/.local/opt"
+	rm -rf "$(HOME)/.local/opt/PowerPulse.app"
+	ditto bin/PowerPulse.app "$(HOME)/.local/opt/PowerPulse.app"
+
+refresh-powerpulse:
+	$(MAKE) -B build-powerpulse
+	@pkill -x PowerPulse 2>/dev/null || true
+	$(MAKE) install-powerpulse
+	open "$(HOME)/.local/opt/PowerPulse.app"
+
+uninstall-powerpulse:
+	@/bin/bash tools/powerpulse/login-item.sh disable
+	@pkill -x PowerPulse 2>/dev/null || true
+	rm -rf "$(HOME)/.local/opt/PowerPulse.app"
+	@echo "PowerPulse removed; history retained in Library/Application Support/PowerPulse."
+
+.PHONY: enable-powerpulse-login disable-powerpulse-login status-powerpulse-login
+enable-powerpulse-login: install-powerpulse
+	/bin/bash tools/powerpulse/login-item.sh enable
+disable-powerpulse-login:
+	/bin/bash tools/powerpulse/login-item.sh disable
+status-powerpulse-login:
+	/bin/bash tools/powerpulse/login-item.sh status
