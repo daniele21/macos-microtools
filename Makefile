@@ -314,3 +314,50 @@ disable-llmpulse-login:
 
 status-llmpulse-login:
 	@/bin/bash tools/llmpulse/login-item.sh status
+
+
+# LinkedInPulse: AppKit + persistent WebKit, no external dependencies.
+.PHONY: build-linkedinpulse test-linkedinpulse install-linkedinpulse refresh-linkedinpulse uninstall-linkedinpulse
+
+LINKEDINPULSE_SWIFT_TARGET = $(shell uname -m)-apple-macosx13.0
+LINKEDINPULSE_APP = bin/LinkedInPulse.app
+LINKEDINPULSE_INSTALL = $(HOME)/.local/opt/LinkedInPulse.app
+
+$(LINKEDINPULSE_APP)/Contents/MacOS/LinkedInPulse: tools/linkedinpulse/linkedinpulse.swift tools/linkedinpulse/Info.plist | bin
+	mkdir -p "$(LINKEDINPULSE_APP)/Contents/MacOS"
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(LINKEDINPULSE_SWIFT_TARGET) -framework AppKit -framework WebKit tools/linkedinpulse/linkedinpulse.swift -o "$@"
+	cp tools/linkedinpulse/Info.plist "$(LINKEDINPULSE_APP)/Contents/Info.plist"
+	codesign --force --sign - "$(LINKEDINPULSE_APP)"
+
+build-linkedinpulse: $(LINKEDINPULSE_APP)/Contents/MacOS/LinkedInPulse
+
+test-linkedinpulse: | bin
+	$(SWIFTC) -parse-as-library -D LINKEDINPULSE_TEST tools/linkedinpulse/linkedinpulse.swift -o bin/linkedinpulse-tests
+	./bin/linkedinpulse-tests
+	@if [ "$$(uname -s)" = Darwin ]; then \
+		$(MAKE) build-linkedinpulse && \
+		plutil -lint "$(LINKEDINPULSE_APP)/Contents/Info.plist" && \
+		test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$(LINKEDINPULSE_APP)/Contents/Info.plist")" = true && \
+		codesign --verify "$(LINKEDINPULSE_APP)"; \
+	fi
+
+install-linkedinpulse: build-linkedinpulse
+	mkdir -p "$(HOME)/.local/opt"
+	rm -rf "$(LINKEDINPULSE_INSTALL)"
+	ditto "$(LINKEDINPULSE_APP)" "$(LINKEDINPULSE_INSTALL)"
+	@echo "✓ LinkedInPulse installed to $(LINKEDINPULSE_INSTALL)"
+
+refresh-linkedinpulse:
+	$(MAKE) -B build-linkedinpulse
+	@pkill -x LinkedInPulse 2>/dev/null || true
+	$(MAKE) install-linkedinpulse
+	@open -n "$(LINKEDINPULSE_INSTALL)"
+
+uninstall-linkedinpulse:
+	-pkill -x LinkedInPulse 2>/dev/null
+	rm -rf "$(LINKEDINPULSE_INSTALL)"
+	@echo "✓ LinkedInPulse removed (WebKit session data retained)"
+
+build: build-linkedinpulse
+install: install-linkedinpulse
+uninstall: uninstall-linkedinpulse
