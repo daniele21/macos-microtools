@@ -370,7 +370,7 @@ struct HubView: View {
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 13).fill(Color(nsColor: .controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.secondary.opacity(0.16)))
-            .disabled(model.busy != nil)
+            .disabled(model.busy != nil || model.statuses[tool.id] == nil)
     }
 }
 

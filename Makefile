@@ -334,8 +334,7 @@ install-pulsehub: build-pulsehub
 
 refresh-pulsehub:
 	$(MAKE) -B build-pulsehub
-	@osascript -e 'if application "PulseHub" is running then tell application "PulseHub" to quit'
-	@sleep 1
+	@if pgrep -x PulseHub >/dev/null; then echo 'Quit PulseHub before refreshing (an operation may be in progress).'; exit 1; fi
 	$(MAKE) install-pulsehub
 	open "$(HOME)/Applications/PulseHub.app"
 
