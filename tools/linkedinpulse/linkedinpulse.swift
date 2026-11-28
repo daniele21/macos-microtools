@@ -109,6 +109,7 @@ private final class BadgeDot: NSView {
     }
 }
 
+@MainActor
 private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, NSPopoverDelegate {
     private let feed = URL(string: "https://www.linkedin.com/feed/")!
     private let notifications = URL(string: "https://www.linkedin.com/notifications/")!
@@ -150,7 +151,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
             }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            self?.sample()
+            DispatchQueue.main.async { self?.sample() }
         }
         timer?.tolerance = 3
         load(feed)
@@ -395,7 +396,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
 }
 
 @main struct LinkedInPulseMain {
-    static func main() {
+    @MainActor static func main() {
         let app = NSApplication.shared
         let delegate = LinkedInPulse()
         app.delegate = delegate
