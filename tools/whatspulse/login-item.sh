@@ -65,12 +65,33 @@ case "${1:-}" in
       exit 2
     fi
     ;;
+  self-test)
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    render_plist "$tmp"
+    assert_field() {
+      local key="$1" expected="$2" actual
+      actual="$(/usr/libexec/PlistBuddy -c "Print :$key" "$tmp")"
+      if [[ "$actual" != "$expected" ]]; then
+        printf 'LaunchAgent field %s: expected %s, got %s\n' "$key" "$expected" "$actual" >&2
+        exit 1
+      fi
+    }
+    assert_field Label "$LABEL"
+    assert_field RunAtLoad true
+    assert_field LimitLoadToSessionType Aqua
+    assert_field ProgramArguments:0 /usr/bin/open
+    assert_field ProgramArguments:1 -g
+    assert_field ProgramArguments:2 -a
+    assert_field ProgramArguments:3 "$APP"
+    echo "WhatsPulse login agent tests passed"
+    ;;
   render)
     [[ $# -eq 2 ]] || { echo "Usage: $0 render PATH" >&2; exit 2; }
     render_plist "$2"
     ;;
   *)
-    echo "Usage: $0 {enable|disable|status|render PATH}" >&2
+    echo "Usage: $0 {enable|disable|status|self-test|render PATH}" >&2
     exit 2
     ;;
 esac
