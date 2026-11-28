@@ -320,7 +320,7 @@ status-llmpulse-login:
 WHATSPULSE_TARGET = $(shell uname -m)-apple-macosx13.0
 bin/WhatsPulse.app/Contents/MacOS/WhatsPulse: tools/whatspulse/whatspulse.swift tools/whatspulse/Info.plist | bin
 	mkdir -p bin/WhatsPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(WHATSPULSE_TARGET) -framework AppKit -framework WebKit tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(WHATSPULSE_TARGET) -framework AppKit -framework WebKit -framework UserNotifications tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
 	cp tools/whatspulse/Info.plist bin/WhatsPulse.app/Contents/Info.plist
 	codesign --force --sign - bin/WhatsPulse.app
 
@@ -330,6 +330,12 @@ test-whatspulse: build-whatspulse
 	plutil -lint bin/WhatsPulse.app/Contents/Info.plist
 	@test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/WhatsPulse.app/Contents/Info.plist)" = "true"
 	bin/WhatsPulse.app/Contents/MacOS/WhatsPulse --self-test
+	@/bin/bash -n tools/whatspulse/login-item.sh
+	@temp=$(mktemp); trap 'rm -f "$temp"' EXIT; \
+		/bin/bash tools/whatspulse/login-item.sh render "$temp"; \
+		test "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$temp")" = "com.daniele.whatspulse"; \
+		test "$(/usr/libexec/PlistBuddy -c 'Print :RunAtLoad' "$temp")" = "true"; \
+		test "$(/usr/libexec/PlistBuddy -c 'Print :LimitLoadToSessionType' "$temp")" = "Aqua"
 
 install-whatspulse: build-whatspulse
 	mkdir -p "$(HOME)/.local/opt"
@@ -343,6 +349,17 @@ refresh-whatspulse:
 	open "$(HOME)/.local/opt/WhatsPulse.app"
 
 uninstall-whatspulse:
+	@/bin/bash tools/whatspulse/login-item.sh disable
 	@pkill -x WhatsPulse 2>/dev/null || true
 	rm -rf "$(HOME)/.local/opt/WhatsPulse.app"
 	@echo "WhatsPulse removed; WebKit session data retained. Revoke linked device in WhatsApp if needed."
+
+.PHONY: enable-whatspulse-login disable-whatspulse-login status-whatspulse-login
+enable-whatspulse-login: install-whatspulse
+	@/bin/bash tools/whatspulse/login-item.sh enable
+
+disable-whatspulse-login:
+	@/bin/bash tools/whatspulse/login-item.sh disable
+
+status-whatspulse-login:
+	@/bin/bash tools/whatspulse/login-item.sh status
