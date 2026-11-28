@@ -343,6 +343,7 @@ bin/PowerPulse.app/Contents/MacOS/PowerPulse: $(POWERPULSE_SOURCES) tools/powerp
 build-powerpulse: bin/PowerPulse.app/Contents/MacOS/PowerPulse
 
 test-powerpulse: test-powerpulse-probe build-powerpulse
+	/bin/bash -n tools/powerpulse/login-item.sh
 	bin/PowerPulse.app/Contents/MacOS/PowerPulse --self-test
 	plutil -lint bin/PowerPulse.app/Contents/Info.plist
 
@@ -358,6 +359,15 @@ refresh-powerpulse:
 	open "$(HOME)/.local/opt/PowerPulse.app"
 
 uninstall-powerpulse:
+	@/bin/bash tools/powerpulse/login-item.sh disable
 	@pkill -x PowerPulse 2>/dev/null || true
 	rm -rf "$(HOME)/.local/opt/PowerPulse.app"
 	@echo "PowerPulse removed; history retained in Library/Application Support/PowerPulse."
+
+.PHONY: enable-powerpulse-login disable-powerpulse-login status-powerpulse-login
+enable-powerpulse-login: install-powerpulse
+	/bin/bash tools/powerpulse/login-item.sh enable
+disable-powerpulse-login:
+	/bin/bash tools/powerpulse/login-item.sh disable
+status-powerpulse-login:
+	/bin/bash tools/powerpulse/login-item.sh status
