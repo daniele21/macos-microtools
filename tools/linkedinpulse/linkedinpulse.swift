@@ -226,7 +226,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         let footer = NSStackView(views: [info, NSView(), probeToggle])
         footer.orientation = .horizontal
         footer.spacing = 5
-        for child in [header, tabs, web!, footer] {
+        for child in [header, tabs, web!, footer] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child)
         }
@@ -311,6 +311,13 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         popover.contentViewController?.view.window?.makeKey()
         // Only a user click may open the notification page. Preserve login flow.
         if BadgeState.isFeed(web.url) && !web.isLoading { load(notifications) }
+    }
+    func popoverDidClose(_ notification: Notification) {
+        // Return to the non-reading feed after consulting notifications. Do not
+        // leave login, messages, profiles or other user navigation automatically.
+        if BadgeState.trusted(web.url), web.url?.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "notifications" {
+            load(feed)
+        }
     }
     @objc private func showNotifications() { load(notifications) }
     @objc private func showMessages() { load(messages) }
