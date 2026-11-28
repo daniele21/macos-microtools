@@ -331,11 +331,7 @@ test-whatspulse: build-whatspulse
 	@test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/WhatsPulse.app/Contents/Info.plist)" = "true"
 	bin/WhatsPulse.app/Contents/MacOS/WhatsPulse --self-test
 	@/bin/bash -n tools/whatspulse/login-item.sh
-	@temp=$(mktemp); trap 'rm -f "$temp"' EXIT; \
-		/bin/bash tools/whatspulse/login-item.sh render "$temp"; \
-		test "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$temp")" = "com.daniele.whatspulse"; \
-		test "$(/usr/libexec/PlistBuddy -c 'Print :RunAtLoad' "$temp")" = "true"; \
-		test "$(/usr/libexec/PlistBuddy -c 'Print :LimitLoadToSessionType' "$temp")" = "Aqua"
+	@/bin/bash tools/whatspulse/login-item.sh self-test
 
 install-whatspulse: build-whatspulse
 	mkdir -p "$(HOME)/.local/opt"
