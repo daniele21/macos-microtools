@@ -390,8 +390,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        let shouldOpenPanel = response.actionIdentifier == UNNotificationDefaultActionIdentifier
         DispatchQueue.main.async { [weak self] in
-            if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            if shouldOpenPanel {
                 self?.showPanel()
             }
             completionHandler()
