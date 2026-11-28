@@ -212,9 +212,22 @@ install-portpulse: build-portpulse
 
 refresh-portpulse:
 	$(MAKE) -B build-portpulse
-	@pkill -x PortPulse 2>/dev/null || true
+	@pkill -x -u "$(id -u)" PortPulse 2>/dev/null || true
+	@i=0; while pgrep -x -u "$(id -u)" PortPulse >/dev/null 2>&1; do \
+		i=$((i+1)); if [ "$i" -ge 20 ]; then echo "PortPulse did not stop; close it and retry." >&2; exit 1; fi; sleep 0.25; \
+	done
 	$(MAKE) install-portpulse
-	@open -n "$(HOME)/.local/opt/PortPulse.app"
+	@APP="$(HOME)/.local/opt/PortPulse.app"; \
+		LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"; \
+		if [ -x "$LSREGISTER" ]; then "$LSREGISTER" -f "$APP" || echo "Warning: Launch Services registration failed" >&2; fi; \
+		if ! /usr/bin/open -n "$APP"; then \
+			sleep 1; \
+			if ! /usr/bin/open -n "$APP"; then \
+				echo "PortPulse installed but could not launch. macOS: $(sw_vers -productVersion)" >&2; \
+				echo "Bundle minimum: $(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")" >&2; \
+				echo "Inspect executable: $APP/Contents/MacOS/PortPulse" >&2; exit 1; \
+			fi; \
+		fi
 
 test-portpulse: | bin
 	$(SWIFTC) -parse-as-library -D PORTPULSE_TEST tools/portpulse/portpulse.swift tools/portpulse/tests/main.swift -o bin/portpulse-tests
