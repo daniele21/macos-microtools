@@ -27,6 +27,8 @@ Most modern macOS utilities suffer from feature creep: multi-gigabyte Electron r
 | [**PortPulse**](tools/portpulse/) | Monitor TCP listening ports, process owners and non-loopback bindings; optional safe SIGTERM after confirmation. | MVP (v0.1) |
 | [**LLMPulse**](tools/llmpulse/) | Track native Codex, Claude Code and Antigravity quota windows and reset countdowns from the macOS menu bar. | MVP (v0.1) |
 
+| [**LinkedInPulse**](tools/linkedinpulse/) | View LinkedIn notifications, messages and network in a native WebKit menu-bar panel; optional unread dot. | MVP (live badge unverified) |
+
 *More tools (AI VRAM monitor and sleep toggles) are planned.*
 
 ---
@@ -88,6 +90,10 @@ TerminalClip's optional Zsh metadata capture is **disabled by default**. For set
 ---
 
 RunnerPulse connects to the GitHub REST API using a fine-grained read-only token saved in macOS Keychain. Configure monitored repositories in its settings. Use `make install-runnerpulse` for only RunnerPulse, `make refresh-runnerpulse` to rebuild and relaunch, and `make test-runnerpulse` for unit and native build checks. See [RunnerPulse setup and permissions](tools/runnerpulse/README.md).
+
+## LinkedInPulse
+
+Use `make refresh-linkedinpulse` to build, install and launch just LinkedInPulse, or `make test-linkedinpulse` for the core tests and native build on macOS. The WebKit session stays local. Badge detection is best effort; the experimental DOM indicator is opt-in. See [LinkedInPulse setup and limitations](tools/linkedinpulse/README.md).
 
 ## Tool Highlights: MenuMeter
 
