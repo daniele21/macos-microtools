@@ -314,3 +314,35 @@ disable-llmpulse-login:
 
 status-llmpulse-login:
 	@/bin/bash tools/llmpulse/login-item.sh status
+
+# WhatsPulse: experimental opt-in native WhatsApp Web wrapper.
+.PHONY: build-whatspulse install-whatspulse refresh-whatspulse test-whatspulse uninstall-whatspulse
+WHATSPULSE_TARGET = $(shell uname -m)-apple-macosx13.0
+bin/WhatsPulse.app/Contents/MacOS/WhatsPulse: tools/whatspulse/whatspulse.swift tools/whatspulse/Info.plist | bin
+	mkdir -p bin/WhatsPulse.app/Contents/MacOS
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(WHATSPULSE_TARGET) -framework AppKit -framework WebKit tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
+	cp tools/whatspulse/Info.plist bin/WhatsPulse.app/Contents/Info.plist
+	codesign --force --sign - bin/WhatsPulse.app
+
+build-whatspulse: bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
+
+test-whatspulse: build-whatspulse
+	plutil -lint bin/WhatsPulse.app/Contents/Info.plist
+	@test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/WhatsPulse.app/Contents/Info.plist)" = "true"
+	bin/WhatsPulse.app/Contents/MacOS/WhatsPulse --self-test
+
+install-whatspulse: build-whatspulse
+	mkdir -p "$(HOME)/.local/opt"
+	@pkill -x WhatsPulse 2>/dev/null || true
+	rm -rf "$(HOME)/.local/opt/WhatsPulse.app"
+	ditto bin/WhatsPulse.app "$(HOME)/.local/opt/WhatsPulse.app"
+
+refresh-whatspulse:
+	$(MAKE) -B build-whatspulse
+	$(MAKE) install-whatspulse
+	open "$(HOME)/.local/opt/WhatsPulse.app"
+
+uninstall-whatspulse:
+	@pkill -x WhatsPulse 2>/dev/null || true
+	rm -rf "$(HOME)/.local/opt/WhatsPulse.app"
+	@echo "WhatsPulse removed; WebKit session data retained. Revoke linked device in WhatsApp if needed."
