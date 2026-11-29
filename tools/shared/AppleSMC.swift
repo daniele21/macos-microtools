@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// AppleSMC read-only discovery. No firmware write command is implemented.
+// AppleSMC discovery; only the experimental LEDPulse CLI build can enable its narrow LED command allowlist.
 import Foundation
 #if os(macOS)
 import IOKit
@@ -64,7 +64,14 @@ protocol SMCTransport {
 #if os(macOS)
 final class AppleSMCTransport: SMCTransport {
     private let connection: io_connect_t
-    init() throws {
+    private let ledExperiment: Bool
+    init(ledExperiment: Bool = false) throws {
+        #if LEDPULSE_EXPERIMENT
+        self.ledExperiment = ledExperiment
+        #else
+        guard !ledExperiment else { throw SMCError.invalid("LED experiment unavailable in this build") }
+        self.ledExperiment = false
+        #endif
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
         guard service != 0 else { throw SMCError.transport("AppleSMC service not found") }
         defer { IOObjectRelease(service) }
@@ -77,9 +84,15 @@ final class AppleSMCTransport: SMCTransport {
     }
     deinit { IOServiceClose(connection) }
     func exchange(_ request: Packet) throws -> Packet {
-        // Defense in depth: no raw commands, even if a future caller constructs a packet.
-        guard [UInt8(5), 8, 9].contains(request.bytes[42]) else {
-            throw SMCError.invalid("Only read, index and metadata commands are permitted")
+        guard request.bytes.count == Packet.size else { throw SMCError.invalid("Invalid packet size") }
+        let readOnly = [UInt8(5), 8, 9].contains(request.bytes[42])
+        #if LEDPULSE_EXPERIMENT
+        let permitted = ledExperiment && LEDWritePolicy.permits(request)
+        #else
+        let permitted = false
+        #endif
+        guard readOnly || permitted else {
+            throw SMCError.invalid("SMC command not permitted")
         }
         var response = Packet()
         var responseSize = Packet.size
@@ -197,3 +210,79 @@ struct SMC {
     }
 }
 
+
+#if LEDPULSE_EXPERIMENT
+// No generic write interface. Only known one-byte status-light function calls.
+enum LEDWritePolicy {
+    static func permits(_ p: Packet) -> Bool {
+        guard p.bytes.count == Packet.size, p.bytes[42] == 6, p.get(28) == 1 else { return false }
+        let key = FourCC.decode(p.get(0))
+        guard (key == "LSOO" && p.bytes[48] <= 1) || (key == "LSRB" && p.bytes[48] == 1) else { return false }
+        guard let encoded = try? FourCC.encode(key) else { return false }
+        var canonical = Packet.request(command: 6, key: encoded, size: 1)
+        canonical.bytes[48] = p.bytes[48]
+        return canonical.bytes == p.bytes
+    }
+}
+enum LEDAction {
+    case off, on, restore
+    func packet() throws -> Packet {
+        let key = self == .restore ? "LSRB" : "LSOO"
+        var p = Packet.request(command: 6, key: try FourCC.encode(key), size: 1)
+        p.bytes[48] = self == .off ? 0 : 1
+        guard LEDWritePolicy.permits(p) else { throw SMCError.invalid("Invalid LED action") }
+        return p
+    }
+}
+struct LEDExperiment {
+    let smc: SMC
+    func verifyProfile(model: String) throws {
+        guard model == "Mac18,5" else { throw SMCError.invalid("Experimental profile supports Mac18,5 only") }
+        for (key, attr) in [("LSOO", UInt8(80)), ("LSRB", UInt8(80)), ("LSOF", UInt8(128))] {
+            let info = try smc.info(key)
+            guard info.type == "flag", info.size == 1, info.attributes == attr else {
+                throw SMCError.invalid("Unexpected LED metadata for \(key); no write attempted")
+            }
+        }
+    }
+    func isOff() throws -> Bool {
+        let reading = try smc.read("LSOF")
+        guard let n = reading.numeric, n == 0 || n == 1 else { throw SMCError.invalid("Unknown LSOF state") }
+        return n == 1
+    }
+    func perform(_ action: LEDAction) throws {
+        let response = try smc.transport.exchange(action.packet())
+        try response.check()
+    }
+    // Require a working restore command before trying off. Always attempt restore
+    // after an off request, including ambiguous transport failures.
+    func test(model: String, wait: () -> Void, report: (String) -> Void) throws {
+        try verifyProfile(model: model)
+        guard try !isOff() else { throw SMCError.invalid("Start with the LED visibly on and LSOF=0") }
+        try perform(.restore)
+        guard try !isOff() else { throw SMCError.invalid("Restore preflight did not report LED on") }
+        report("Restore preflight accepted. Attempting 5-second LED off test.")
+        var testError: Error?
+        do {
+            try perform(.off)
+            report("LSOF after off request: \(try isOff() ? 1 : 0)")
+            wait()
+        } catch { testError = error }
+        do {
+            try perform(.restore)
+            guard try !isOff() else { throw SMCError.invalid("LSOF still reports off after restore") }
+            report("Restore accepted; LSOF=0.")
+        } catch {
+            // Best-effort fallback to the original on state; automatic mode may
+            // still need manual restore. Never claim restore if it failed.
+            let restoreError = error
+            do {
+                try perform(.on)
+                report("Fallback ON accepted; automatic behavior not confirmed.")
+            } catch { report("Fallback ON failed: \(error)") }
+            throw SMCError.invalid("Automatic restore failed: \(restoreError). Run led-restore --confirm locally.")
+        }
+        if let error = testError { throw error }
+    }
+}
+#endif

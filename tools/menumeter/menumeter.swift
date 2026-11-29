@@ -7,6 +7,16 @@ struct ThermalFan {
     let index: Int
     let rpm: Double?
     let maximum: Double?
+    var minimum: Double? = nil
+    var rangePercent: Double? {
+        guard let rpm = rpm, let minimum = minimum, let maximum = maximum,
+              maximum > minimum, rpm >= minimum, rpm <= maximum else { return nil }
+        return (rpm - minimum) / (maximum - minimum) * 100
+    }
+    var headroom: Double? {
+        guard let rpm = rpm, let maximum = maximum, rpm <= maximum else { return nil }
+        return maximum - rpm
+    }
     var percent: Double? {
         guard let rpm = rpm, let maximum = maximum, maximum > 0 else { return nil }
         return rpm / maximum * 100
@@ -79,7 +89,7 @@ final class ThermalSampler {
         if let info = try? smc.info("FNum"), let n = number(info), n >= 0, n <= 16, n.rounded() == n {
             count = Int(n)
             for i in 0..<Int(n) {
-                for suffix in ["Ac", "Mx"] {
+                for suffix in ["Ac", "Mn", "Mx"] {
                     let key = String(format: "F%X%@", i, suffix)
                     if let meta = try? smc.info(key) { fanKeys[key] = meta }
                 }
@@ -101,7 +111,8 @@ final class ThermalSampler {
             let prefix = String(format: "F%X", i)
             let rpm = fanKeys[prefix + "Ac"].flatMap { Self.validRPM(number($0)) }
             let max = fanKeys[prefix + "Mx"].flatMap { Self.validRPM(number($0)) }
-            return ThermalFan(index: i, rpm: rpm, maximum: max)
+            let min = fanKeys[prefix + "Mn"].flatMap { Self.validRPM(number($0)) }
+            return ThermalFan(index: i, rpm: rpm, maximum: max, minimum: min)
         }
         let hasData = !cpu.isEmpty || !gpu.isEmpty || count == 0 || fans.contains { $0.rpm != nil }
         let result = ThermalSnapshot(cpu: cpu.max(), gpu: gpu.max(), cpuCount: cpu.count, gpuCount: gpu.count,
@@ -1383,6 +1394,11 @@ final class DashboardViewController: NSViewController {
     let thermalFans = NSTextField(wrappingLabelWithString: "Ventole —")
     let thermalSource = NSTextField(wrappingLabelWithString: "Rilevamento sensori…")
     let thermalSection = NSStackView()
+    private let thermalRange = MetricBarView(title: "Range ventola", valueText: "—", fraction: 0, color: .systemTeal)
+    private let thermalTrendCPU = NSTextField(labelWithString: "CPU —")
+    private let thermalTrendGPU = NSTextField(labelWithString: "GPU —")
+    private let thermalTrendFan = NSTextField(labelWithString: "RPM —")
+    private var thermalHistory: [(time: TimeInterval, sample: ThermalSnapshot)] = []
     // Footer
     let thermalLabel = NSTextField(labelWithString: "Stato termico: Nominale")
     let copyDiagButton = NSButton(title: "Copia diagnostica", target: nil, action: nil)
@@ -1609,10 +1625,37 @@ final class DashboardViewController: NSViewController {
         thermalSection.orientation = .vertical
         thermalSection.alignment = .width
         thermalSection.spacing = 6
-        for child in [title, row, thermalFans, thermalSource] { thermalSection.addArrangedSubview(child) }
+        let historyTitle = NSTextField(labelWithString: "ULTIMI 5 MIN · MIN / MEDIA / MAX CAMPIONI")
+        historyTitle.font = .systemFont(ofSize: 10, weight: .semibold)
+        historyTitle.textColor = .secondaryLabelColor
+        for label in [thermalTrendCPU, thermalTrendGPU, thermalTrendFan] {
+            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            label.textColor = .secondaryLabelColor
+        }
+        for child in [title, row, thermalFans, thermalRange, historyTitle, thermalTrendCPU, thermalTrendGPU, thermalTrendFan, thermalSource] {
+            thermalSection.addArrangedSubview(child)
+        }
     }
 
-    func updateThermal(_ sample: ThermalSnapshot) {
+    func updateThermal(_ sample: ThermalSnapshot, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        thermalHistory.append((now, sample))
+        thermalHistory.removeAll { $0.time < now - 300 }
+        func stats(_ label: String, _ values: [Double], unit: String) -> String {
+            guard let low = values.min(), let high = values.max() else { return "\(label) —" }
+            let avg = values.reduce(0, +) / Double(values.count)
+            return "\(label)  \(String(format: "%.0f / %.0f / %.0f", low, avg, high)) \(unit)"
+        }
+        thermalTrendCPU.stringValue = stats("CPU", thermalHistory.compactMap { $0.sample.cpu }, unit: "°C")
+        thermalTrendGPU.stringValue = stats("GPU", thermalHistory.compactMap { $0.sample.gpu }, unit: "°C")
+        thermalTrendFan.stringValue = stats("RPM max", thermalHistory.compactMap { $0.sample.fans.compactMap { $0.rpm }.max() }, unit: "RPM")
+        // Compact range bar for first fan; all fans retain textual details.
+        if let fan = sample.fans.first, let range = fan.rangePercent {
+            thermalRange.update(title: "Range ventola 1", valueText: String(format: "%.0f%%", range), fraction: range / 100)
+            thermalRange.isHidden = false
+        } else {
+            thermalRange.update(title: "Range ventola 1", valueText: "—", fraction: 0)
+            thermalRange.isHidden = true
+        }
         let cpu = ThermalSnapshot.temperature(sample.cpu)
         let gpu = ThermalSnapshot.temperature(sample.gpu)
         thermalSummary.stringValue = "CPU \(cpu) · GPU \(gpu) · \(sample.cooling)"
@@ -1625,7 +1668,10 @@ final class DashboardViewController: NSViewController {
                 let speed = ThermalSnapshot.speed(fan.rpm)
                 let max = ThermalSnapshot.speed(fan.maximum)
                 let pct = fan.percent.map { String(format: "%.0f%%", $0) } ?? "—"
-                return "Ventola \(fan.index + 1): \(speed) · \(pct) del max \(max)"
+                let min = ThermalSnapshot.speed(fan.minimum)
+                let range = fan.rangePercent.map { String(format: "%.0f%%", $0) } ?? "—"
+                let margin = ThermalSnapshot.speed(fan.headroom)
+                return "Ventola \(fan.index + 1): \(speed) · \(pct) del max \(max)\nMin \(min) · Range \(range) · Margine \(margin)"
             }.joined(separator: "\n")
         }
         let source = "AppleSMC · massimo dei sensori rilevati (CPU \(sample.cpuCount), GPU \(sample.gpuCount)) · sola lettura"
@@ -2464,7 +2510,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         if let sample = latestThermal {
             lines.append("ThermalPulse CPU: \(ThermalSnapshot.temperature(sample.cpu)) (\(sample.cpuCount) sensori) · GPU: \(ThermalSnapshot.temperature(sample.gpu)) (\(sample.gpuCount) sensori)")
             for fan in sample.fans {
-                lines.append("Ventola \(fan.index + 1): \(ThermalSnapshot.speed(fan.rpm)) · max \(ThermalSnapshot.speed(fan.maximum))")
+                lines.append("Ventola \(fan.index + 1): \(ThermalSnapshot.speed(fan.rpm)) · min \(ThermalSnapshot.speed(fan.minimum)) · max \(ThermalSnapshot.speed(fan.maximum))")
             }
             if let message = sample.message { lines.append(message) }
         }
@@ -2631,6 +2677,11 @@ assert(ThermalSampler.group("Tg0G") == 1 && ThermalSampler.group("TH0A") == nil)
 assert(ThermalSampler.validTemperature(0) == nil && ThermalSampler.validTemperature(64) == 64)
 assert(ThermalSampler.validTemperature(.infinity) == nil && ThermalSampler.validRPM(0) == 0)
 assert(ThermalFan(index: 0, rpm: 1200, maximum: 4800).percent == 25)
+assert(ThermalFan(index: 0, rpm: 1000, maximum: 4900, minimum: 1000).rangePercent == 0)
+assert(ThermalFan(index: 0, rpm: 1000, maximum: 4900, minimum: 1000).headroom == 3900)
+assert(ThermalFan(index: 0, rpm: 4900, maximum: 4900, minimum: 1000).rangePercent == 100)
+assert(ThermalFan(index: 0, rpm: 0, maximum: 4900, minimum: 1000).rangePercent == nil)
+assert(ThermalFan(index: 0, rpm: 1000, maximum: 1000, minimum: 1000).rangePercent == nil)
 assert(ThermalFan(index: 0, rpm: nil, maximum: 4800).percent == nil)
 assert(ThermalFan(index: 0, rpm: 100, maximum: 0).percent == nil)
 assert(ThermalSnapshot(fanCount: 0).cooling == "Senza ventole")

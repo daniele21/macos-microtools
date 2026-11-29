@@ -24,7 +24,7 @@ locally before sharing. Explicit `info KEY` and `read KEY` are available for
 specific keys; reads of sensitive keys should not be shared. Example:
 `tools/ledpulse/ledpulse-smc read FNum`.
 
-No sudo, no helper, no SIP changes, no firmware writes. Some devices or OS versions
+Discovery requires no sudo, no helper, no SIP changes and performs no firmware writes. Some devices or OS versions
 may refuse even read access. An enumeration with nonzero indexErrors is incomplete.
 Unknown types retain their raw hex rather than guessing a numeric interpretation.
 The private protocol may change; hardware testing is required.
@@ -33,3 +33,31 @@ The next step is to identify and independently verify a model-specific LED profi
 (including type, size, state semantics and restore procedure). Do not test by
 writing guessed keys. Only then add a separate allowlisted write backend and a
 privileged helper if required. The mock self-test is not evidence of hardware support.
+
+## Experimental LED test (Mac18,5 only)
+
+The historical [SMC key catalog](https://floe.github.io/smc_util/) identifies
+LSOO as an on/off request, LSRB as return to automatic behavior and LSOF as
+off-state feedback. The one-byte LSRB=1 request is an experimental assumption,
+not a verified profile. No LuxMini code or profile data is used.
+
+Run locally in front of the Mac, with the LED visibly on, not via CI or SSH:
+
+    tools/ledpulse/ledpulse-smc led-status
+    tools/ledpulse/ledpulse-smc led-test --confirm
+
+The test verifies model, type, size and observed attributes, requires LSOF=0,
+preflights restore, requests off, waits up to 5 seconds and attempts restore.
+Ctrl-C and SIGTERM shorten the wait. Restore is attempted even after an
+ambiguous off error. If automatic restore fails it attempts ON as fallback.
+No guarantee against SIGKILL, crashes, firmware hangs, or power failure.
+Manual recovery command:
+
+    tools/ledpulse/ledpulse-smc led-restore --confirm
+
+If the driver rejects writes, stop and report the exact error; do not disable
+SIP or install a setuid helper. No root escalation is automatic. No permanent
+off/on command is exposed yet. Verify the physical LED before and after;
+LSOF alone is not evidence that the actual light changed. Do not run during
+hardware diagnostics or firmware recovery. Normal MenuMeter builds cannot
+enable write commands, including with a runtime argument.

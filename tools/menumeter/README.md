@@ -118,8 +118,10 @@ Samples run on a serial utility queue, at most every 5 seconds with the
 popover open and 15 seconds otherwise (timer resolution 2 seconds).
 Discovery is cached; complete loss triggers a rate-limited reconnect.
 No write commands, sudo, daemons or external utilities. Thermal state still
-comes from ProcessInfo. Power/IOReport and historical charts are deferred.
+comes from ProcessInfo. Power/IOReport and historical charts are deferred; live five-minute sampled min/mean/max summaries are available.
 The shared read-only AppleSMC implementation is compiled into both tools.
 References: https://github.com/sebhildebrandt/macos-smc/blob/main/docs/smc-keys.md
 and https://github.com/agoodkind/macos-smc-fan/blob/main/docs/research.md .
 Use make test-menumeter and verify readings on actual hardware.
+
+ThermalPulse now includes F*Mn (minimum), range percentage (RPM minus minimum divided by maximum minus minimum), remaining RPM headroom, and a compact first-fan range bar. Values outside the declared range are not normalized. In-memory five-minute summaries show min/sample-average/max for CPU, GPU and highest fan RPM. These are sample-weighted, not time-weighted; no data is persisted.

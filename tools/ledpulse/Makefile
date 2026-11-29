@@ -3,7 +3,7 @@ SWIFTC ?= swiftc
 all: ledpulse-smc
 ledpulse-smc: ../shared/AppleSMC.swift ledpulse-smc.swift
 	cat $^ > .ledpulse-combined.swift
-	$(SWIFTC) -O -framework IOKit .ledpulse-combined.swift -o $@
+	$(SWIFTC) -O -D LEDPULSE_EXPERIMENT -framework IOKit .ledpulse-combined.swift -o $@
 test: ledpulse-smc
 	./ledpulse-smc self-test
 clean:

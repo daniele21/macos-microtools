@@ -46,8 +46,68 @@ func selfTest() throws {
     } catch SMCError.firmware(let result, _) {
         try require(result == 0x84, "Missing key")
     }
+    #if LEDPULSE_EXPERIMENT
+    try ledSelfTest()
+    #endif
     print("SMC protocol self-tests passed (mock transport; no hardware access)")
 }
+
+#if LEDPULSE_EXPERIMENT
+final class MockLEDTransport: SMCTransport {
+    var off = false
+    var actions: [String] = []
+    var failOff = false
+    func exchange(_ p: Packet) throws -> Packet {
+        let key = FourCC.decode(p.get(0))
+        var result = Packet()
+        switch p.bytes[42] {
+        case 9:
+            guard ["LSOO", "LSRB", "LSOF"].contains(key) else { throw SMCError.invalid("Unexpected key") }
+            result.put(1, at: 28)
+            result.put(try FourCC.encode("flag"), at: 32)
+            result.bytes[36] = key == "LSOF" ? 128 : 80
+        case 5:
+            guard key == "LSOF" else { throw SMCError.invalid("Unexpected read") }
+            result.bytes[48] = off ? 1 : 0
+        case 6:
+            guard LEDWritePolicy.permits(p) else { throw SMCError.invalid("Rejected write") }
+            actions.append("\(key):\(p.bytes[48])")
+            off = key == "LSOO" && p.bytes[48] == 0
+            if off && failOff { throw SMCError.transport("Simulated ambiguous failure") }
+        default: throw SMCError.invalid("Unexpected command")
+        }
+        return result
+    }
+}
+func ledSelfTest() throws {
+    func require(_ condition: Bool, _ message: String) throws {
+        if !condition { throw SMCError.invalid("LED test failed: \(message)") }
+    }
+    var p = try LEDAction.off.packet()
+    try require(LEDWritePolicy.permits(p), "off")
+    p.put(try FourCC.encode("F0Ac"), at: 0)
+    try require(!LEDWritePolicy.permits(p), "fan write must be rejected")
+    p = try LEDAction.restore.packet()
+    p.bytes[48] = 0
+    try require(!LEDWritePolicy.permits(p), "unexpected restore payload")
+    p = try LEDAction.off.packet()
+    p.bytes[49] = 1
+    try require(!LEDWritePolicy.permits(p), "noncanonical packet")
+    let mock = MockLEDTransport()
+    let led = LEDExperiment(smc: SMC(transport: mock))
+    do {
+        try led.test(model: "wrong", wait: {}, report: { _ in })
+        throw SMCError.invalid("wrong model accepted")
+    } catch { try require(mock.actions.isEmpty, "wrong model must never write") }
+    try led.test(model: "Mac18,5", wait: {}, report: { _ in })
+    try require(mock.actions == ["LSRB:1", "LSOO:0", "LSRB:1"] && !mock.off, "normal restore")
+    mock.actions = []; mock.failOff = true
+    var failed = false
+    do { try led.test(model: "Mac18,5", wait: {}, report: { _ in }) }
+    catch { failed = true }
+    try require(failed && mock.actions == ["LSRB:1", "LSOO:0", "LSRB:1"] && !mock.off, "restore after ambiguous write error")
+}
+#endif
 
 func emit<T: Encodable>(_ value: T) throws {
     let encoder = JSONEncoder()
@@ -70,11 +130,46 @@ func run() throws {
     let args = Array(CommandLine.arguments.dropFirst())
     if args == ["self-test"] { try selfTest(); return }
     if args.isEmpty || args == ["help"] || args == ["--help"] {
-        print("Usage: ledpulse-smc self-test | discover | info KEY | read KEY")
+        print("Usage: ledpulse-smc self-test | discover | info KEY | read KEY | led-status | led-test --confirm | led-restore --confirm")
         return
     }
+    #if os(macOS) && LEDPULSE_EXPERIMENT
+    if args == ["led-status"] {
+        let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport()))
+        try led.verifyProfile(model: hardwareModel())
+        print("LSOF: \(try led.isOff() ? 1 : 0) (1=off, experimental interpretation)")
+        return
+    }
+    if args == ["led-test", "--confirm"] || args == ["led-restore", "--confirm"] {
+        let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport(ledExperiment: true)))
+        if args[0] == "led-restore" {
+            try led.verifyProfile(model: hardwareModel())
+            try led.perform(.restore)
+            print("Restore request accepted; LSOF=\(try led.isOff() ? 1 : 0). Verify the physical LED.")
+            return
+        }
+        // Handle ordinary Ctrl-C / termination as an early wake, not a bypass
+        // of restoration. SIGKILL, power loss, crash and firmware hang cannot
+        // be handled by an in-process timer.
+        let stop = DispatchSemaphore(value: 0)
+        let oldInt = signal(SIGINT, SIG_IGN)
+        let oldTerm = signal(SIGTERM, SIG_IGN)
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global(qos: .userInitiated))
+        let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .userInitiated))
+        interrupt.setEventHandler { stop.signal() }
+        terminate.setEventHandler { stop.signal() }
+        interrupt.resume(); terminate.resume()
+        defer {
+            interrupt.cancel(); terminate.cancel()
+            _ = signal(SIGINT, oldInt); _ = signal(SIGTERM, oldTerm)
+        }
+        try led.test(model: hardwareModel(), wait: { _ = stop.wait(timeout: .now() + 5) },
+                     report: { print($0); fflush(stdout) })
+        return
+    }
+    #endif
     guard args == ["discover"] || (args.count == 2 && ["info", "read"].contains(args[0])) else {
-        throw SMCError.invalid("Invalid command. Run ledpulse-smc --help. Writes are not implemented.")
+        throw SMCError.invalid("Invalid command. Run ledpulse-smc --help.")
     }
     #if os(macOS)
     let smc = SMC(transport: try AppleSMCTransport())
