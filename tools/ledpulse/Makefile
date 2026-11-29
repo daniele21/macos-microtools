@@ -8,3 +8,9 @@ test: ledpulse-smc
 	./ledpulse-smc self-test
 clean:
 	rm -f ledpulse-smc .ledpulse-combined.swift
+
+.PHONY: install-helper uninstall-helper
+install-helper: test
+	sudo /bin/bash install-helper.sh
+uninstall-helper:
+	sudo /bin/bash uninstall-helper.sh

@@ -125,3 +125,5 @@ and https://github.com/agoodkind/macos-smc-fan/blob/main/docs/research.md .
 Use make test-menumeter and verify readings on actual hardware.
 
 ThermalPulse now includes F*Mn (minimum), range percentage (RPM minus minimum divided by maximum minus minimum), remaining RPM headroom, and a compact first-fan range bar. Values outside the declared range are not normalized. In-memory five-minute summaries show min/sample-average/max for CPU, GPU and highest fan RPM. These are sample-weighted, not time-weighted; no data is persisted.
+
+ThermalPulse also draws timestamp-based CPU/GPU (0–125 °C) and max fan RPM (0 to observed/reported maximum) graphs for the same rolling five-minute samples. Gaps in readings are left disconnected. No disk persistence or extra menu bar width.

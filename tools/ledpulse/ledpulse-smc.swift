@@ -48,6 +48,12 @@ func selfTest() throws {
     }
     #if LEDPULSE_EXPERIMENT
     try ledSelfTest()
+    #if os(macOS)
+    try require(LEDMode.night.action(hour: 21) == .restore, "Before night")
+    try require(LEDMode.night.action(hour: 22) == .off, "Night start")
+    try require(LEDMode.night.action(hour: 6) == .off, "Night end")
+    try require(LEDMode.night.action(hour: 7) == .restore, "Day start")
+    #endif
     #endif
     print("SMC protocol self-tests passed (mock transport; no hardware access)")
 }
@@ -126,14 +132,115 @@ func hardwareModel() -> String {
 }
 #endif
 
+
+#if os(macOS) && LEDPULSE_EXPERIMENT
+enum LEDMode: String, CaseIterable {
+    case auto, on, off, night
+    func action(hour: Int) -> LEDAction {
+        switch self {
+        case .auto: return .restore
+        case .on: return .on
+        case .off: return .off
+        case .night: return hour >= 22 || hour < 7 ? .off : .restore
+        }
+    }
+}
+
+struct LEDPolicy {
+    static let directory = URL(fileURLWithPath: "/private/var/db/com.daniele.ledpulse", isDirectory: true)
+    static let modeURL = directory.appendingPathComponent("mode")
+    static let appliedURL = directory.appendingPathComponent("applied")
+    static func mode() throws -> LEDMode {
+        guard FileManager.default.fileExists(atPath: modeURL.path) else { return .auto }
+        let text = try String(contentsOf: modeURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let mode = LEDMode(rawValue: text) else { throw SMCError.invalid("Invalid installed LED policy") }
+        return mode
+    }
+    static func store(_ text: String, at url: URL) throws {
+        try Data((text + "\n").utf8).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+    }
+    static func withLock(_ body: () throws -> Void) throws {
+        guard geteuid() == 0 else { throw SMCError.invalid("Root helper required. Install LEDPulse helper first.") }
+        var st = stat()
+        guard lstat(directory.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR,
+              st.st_uid == 0, (st.st_mode & 0o022) == 0 else {
+            throw SMCError.invalid("Root-owned policy directory missing or unsafe")
+        }
+        let fd = open(directory.appendingPathComponent("lock").path, O_CREAT | O_NOFOLLOW | O_RDWR, 0o600)
+        guard fd >= 0 else { throw SMCError.invalid("Cannot open policy lock") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw SMCError.invalid("Cannot lock LED policy") }
+        defer { _ = flock(fd, LOCK_UN) }
+        try body()
+    }
+    static func apply(_ action: LEDAction, using led: LEDExperiment) throws {
+        try led.verifyProfile(model: hardwareModel())
+        try led.perform(action)
+        let actual = try led.isOff()
+        guard actual == (action == .off) else {
+            throw SMCError.invalid("LED feedback did not match request (LSOF=\(actual ? 1 : 0))")
+        }
+    }
+    static func set(_ desired: LEDMode) throws {
+        try withLock {
+            let previous = try mode()
+            let hour = Calendar.current.component(.hour, from: Date())
+            let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport(ledExperiment: true)))
+            let action = desired.action(hour: hour)
+            do {
+                try apply(action, using: led)
+                // Write the marker first, then commit the desired mode.
+                try store(String(describing: action), at: appliedURL)
+                try store(desired.rawValue, at: modeURL)
+            } catch {
+                // A failed mode change must not leave the previous policy silently overridden.
+                try? apply(previous.action(hour: hour), using: led)
+                try? FileManager.default.removeItem(at: appliedURL)
+                throw error
+            }
+            print("LED policy: \(desired.rawValue); LSOF=\(try led.isOff() ? 1 : 0)")
+        }
+    }
+    static func tick() throws {
+        try withLock {
+            let desired = try mode()
+            // Auto hands control back to Apple, not a periodic forced-on request.
+            guard desired != .auto else { return }
+            let action = desired.action(hour: Calendar.current.component(.hour, from: Date()))
+            let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport(ledExperiment: true)))
+            try led.verifyProfile(model: hardwareModel())
+            let marker = try? String(contentsOf: appliedURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            let off = try led.isOff()
+            // Outside the night window, restore once on transition only.
+            if marker == String(describing: action) && (action == .restore || off == (action == .off)) { return }
+            try apply(action, using: led)
+            try store(String(describing: action), at: appliedURL)
+        }
+    }
+}
+#endif
+
 func run() throws {
     let args = Array(CommandLine.arguments.dropFirst())
     if args == ["self-test"] { try selfTest(); return }
     if args.isEmpty || args == ["help"] || args == ["--help"] {
-        print("Usage: ledpulse-smc self-test | discover | info KEY | read KEY | led-status | led-test --confirm | led-restore --confirm")
+        print("Usage: ledpulse-smc self-test | discover | info KEY | read KEY | led-status | led-test --confirm | led-restore --confirm | led-policy | led-set auto|on|off|night | led-tick")
         return
     }
     #if os(macOS) && LEDPULSE_EXPERIMENT
+    if args == ["led-policy"] {
+        print(try LEDPolicy.mode().rawValue)
+        return
+    }
+    if args.count == 2, args[0] == "led-set", let mode = LEDMode(rawValue: args[1]) {
+        try LEDPolicy.set(mode)
+        return
+    }
+    if args == ["led-tick"] {
+        try LEDPolicy.tick()
+        return
+    }
     if args == ["led-status"] {
         let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport()))
         try led.verifyProfile(model: hardwareModel())

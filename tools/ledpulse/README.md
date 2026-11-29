@@ -64,3 +64,26 @@ enable write commands, including with a runtime argument.
 
 ### Observed Mac18,5 / macOS 27.0.1 behavior
 Unprivileged reads and enumeration of 2066 keys succeeded; the LED restore preflight returned IOKit 0xe00002c1 (kIOReturnNotPrivileged). The OFF request was not reached. A root-only local experiment may distinguish a normal administrator privilege requirement from an additional driver entitlement restriction; root is not guaranteed to work. Do not change SIP or attempt to bypass entitlement enforcement. No permanent helper has been installed.
+
+## Persistent policy (Mac18,5)
+
+The user confirmed the privileged temporary LED test worked. Persistent modes
+are still a new feature requiring local validation.
+
+    make -C tools/ledpulse install-helper
+    sudo -n /Library/PrivilegedHelperTools/com.daniele.ledpulse led-set off
+    sudo -n /Library/PrivilegedHelperTools/com.daniele.ledpulse led-set on
+    sudo -n /Library/PrivilegedHelperTools/com.daniele.ledpulse led-set auto
+    sudo -n /Library/PrivilegedHelperTools/com.daniele.ledpulse led-set night
+    /Library/PrivilegedHelperTools/com.daniele.ledpulse led-policy
+
+Install explicitly from a trusted checkout; administrator consent is required.
+A root-owned executable and a sudoers rule authorize the installing account
+for exactly the four fixed commands. No setuid or broad passwordless sudo.
+This is not an XPC/SMAppService helper. A launchd system job checks every
+60 seconds and at boot; night is 22:00–07:00 local time. No writes in auto mode
+after the initial explicit restore. Reapplication after sleep/boot is best
+effort and hardware/OS dependent. Check physical LED; LSOF is feedback only.
+To remove (or before upgrading), run make -C tools/ledpulse uninstall-helper.
+If restore fails, the grant and timer are removed but root helper remains for
+manual recovery. No persistent service is installed by normal make test.

@@ -124,6 +124,41 @@ final class ThermalSampler {
     }
 }
 
+// Timestamp-based chart, no interpolation across unavailable readings or long gaps.
+final class ThermalHistoryView: NSView {
+    var samples: [(TimeInterval, Double?)] = [] { didSet { needsDisplay = true } }
+    var end: TimeInterval = 0 { didSet { needsDisplay = true } }
+    var ceiling: Double = 125 { didSet { needsDisplay = true } }
+    var tint: NSColor = .systemOrange
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let w = bounds.width, h = bounds.height
+        guard w > 4, h > 4, ceiling > 0 else { return }
+        let grid = NSBezierPath()
+        for fraction in [0.0, 0.5, 1.0] {
+            let y = 2 + CGFloat(fraction) * (h - 4)
+            grid.move(to: NSPoint(x: 0, y: y)); grid.line(to: NSPoint(x: w, y: y))
+        }
+        NSColor.quaternaryLabelColor.setStroke(); grid.lineWidth = 0.5; grid.stroke()
+        let path = NSBezierPath()
+        var previous: TimeInterval?
+        var points: [NSPoint] = []
+        for (time, value) in samples {
+            guard time >= end - 300, time <= end, let value = value, value.isFinite,
+                  value >= 0, value <= ceiling else { previous = nil; continue }
+            let point = NSPoint(x: CGFloat((time - end + 300) / 300) * (w - 4) + 2,
+                                y: CGFloat(value / ceiling) * (h - 4) + 2)
+            if let prev = previous, time - prev <= 30 { path.line(to: point) }
+            else { path.move(to: point) }
+            previous = time
+            points.append(point)
+        }
+        tint.setStroke(); path.lineWidth = 1.5; path.lineJoinStyle = .round; path.stroke()
+        tint.setFill()
+        for p in points { NSBezierPath(ovalIn: NSRect(x: p.x-1, y: p.y-1, width: 2, height: 2)).fill() }
+    }
+}
+
 // MARK: - Constants & Utilities
 
 private let gib = 1_073_741_824.0
@@ -1416,6 +1451,9 @@ final class DashboardViewController: NSViewController {
     private let thermalTrendGPU = NSTextField(labelWithString: "GPU —")
     private let thermalTrendFan = NSTextField(labelWithString: "RPM —")
     private var thermalHistory: [(time: TimeInterval, sample: ThermalSnapshot)] = []
+    private let thermalCPUChart = ThermalHistoryView()
+    private let thermalGPUChart = ThermalHistoryView()
+    private let thermalFanChart = ThermalHistoryView()
     // Footer
     let thermalLabel = NSTextField(labelWithString: "Stato termico: Nominale")
     let copyDiagButton = NSButton(title: "Copia diagnostica", target: nil, action: nil)
@@ -1649,7 +1687,15 @@ final class DashboardViewController: NSViewController {
             label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
             label.textColor = .secondaryLabelColor
         }
-        for child in [title, row, thermalFans, thermalRange, historyTitle, thermalTrendCPU, thermalTrendGPU, thermalTrendFan, thermalSource] {
+        thermalCPUChart.tint = .systemOrange
+        thermalGPUChart.tint = .systemPurple
+        thermalFanChart.tint = .systemTeal
+        for chart in [thermalCPUChart, thermalGPUChart, thermalFanChart] {
+            chart.translatesAutoresizingMaskIntoConstraints = false
+            chart.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        }
+        for child in [title, row, thermalFans, thermalRange, historyTitle, thermalTrendCPU, thermalCPUChart,
+                      thermalTrendGPU, thermalGPUChart, thermalTrendFan, thermalFanChart, thermalSource] {
             thermalSection.addArrangedSubview(child)
         }
     }
@@ -1665,6 +1711,15 @@ final class DashboardViewController: NSViewController {
         thermalTrendCPU.stringValue = stats("CPU", thermalHistory.compactMap { $0.sample.cpu }, unit: "°C")
         thermalTrendGPU.stringValue = stats("GPU", thermalHistory.compactMap { $0.sample.gpu }, unit: "°C")
         thermalTrendFan.stringValue = stats("RPM max", thermalHistory.compactMap { $0.sample.fans.compactMap { $0.rpm }.max() }, unit: "RPM")
+        thermalCPUChart.samples = thermalHistory.map { ($0.time, $0.sample.cpu) }
+        thermalGPUChart.samples = thermalHistory.map { ($0.time, $0.sample.gpu) }
+        thermalFanChart.samples = thermalHistory.map { ($0.time, $0.sample.fans.compactMap { $0.rpm }.max()) }
+        thermalFanChart.ceiling = max(1, thermalHistory.compactMap { $0.sample.fans.compactMap { $0.maximum }.max() }.max() ?? 0,
+                                     thermalHistory.compactMap { $0.sample.fans.compactMap { $0.rpm }.max() }.max() ?? 0)
+        for chart in [thermalCPUChart, thermalGPUChart, thermalFanChart] { chart.end = now }
+        thermalCPUChart.toolTip = "0–125 °C · ultimi 5 minuti"
+        thermalGPUChart.toolTip = "0–125 °C · ultimi 5 minuti"
+        thermalFanChart.toolTip = "0–\(Int(thermalFanChart.ceiling)) RPM · ultimi 5 minuti"
         // Compact range bar for first fan; all fans retain textual details.
         if let fan = sample.fans.first, let range = fan.rangePercent {
             thermalRange.update(title: "Range ventola 1", valueText: String(format: "%.0f%%", range), fraction: range / 100)
