@@ -103,7 +103,9 @@ final class AppleSMCTransport: SMCTransport {
             }
         }
         guard result == KERN_SUCCESS else {
-            throw SMCError.transport(String(format: "IOConnectCallStructMethod: 0x%08x", UInt32(bitPattern: result)))
+            let code = UInt32(bitPattern: result)
+            let detail = code == 0xe00002c1 ? " (kIOReturnNotPrivileged: driver denied privileges)" : ""
+            throw SMCError.transport(String(format: "IOConnectCallStructMethod: 0x%08x", code) + detail)
         }
         guard responseSize == Packet.size else { throw SMCError.invalid("Unexpected SMC response length: \(responseSize)") }
         try response.check()

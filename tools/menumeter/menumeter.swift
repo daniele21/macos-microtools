@@ -640,16 +640,33 @@ struct ProcessSample {
 
 private enum ProcessSnapshotParser {
     // Separate columns with header suppression; avoid relying on a locale-dependent header.
-    static let arguments = ["-A", "-o", "pid=", "-o", "%cpu=", "-o", "rss=", "-o", "comm="]
+    static let arguments = ["-A", "-ww", "-o", "pid=", "-o", "%cpu=", "-o", "rss=", "-o", "comm="]
+
+    // Use identical invocation in production and integration tests.
+    static func configuredProcess() -> Process {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/ps")
+        task.arguments = arguments
+        var env = ProcessInfo.processInfo.environment
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
+        task.environment = env
+        return task
+    }
+
+    static func parse(_ data: Data) -> [ProcessSample] {
+        // A non-UTF8 executable name should not invalidate every process.
+        parse(String(decoding: data, as: UTF8.self))
+    }
 
     static func parse(_ output: String) -> [ProcessSample] {
         output.split(whereSeparator: \.isNewline).compactMap { line in
             let fields = line.split(maxSplits: 3, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
             guard fields.count == 4,
                   let pid = pid_t(fields[0]),
-                  let cpu = Double(fields[1]),
+                  let cpu = Double(fields[1].replacingOccurrences(of: ",", with: ".")),
                   let rssKB = Double(fields[2]),
-                  cpu.isFinite, rssKB.isFinite, rssKB >= 0 else { return nil }
+                  cpu.isFinite, cpu >= 0, rssKB.isFinite, rssKB >= 0 else { return nil }
             return ProcessSample(pid: pid, cpu: cpu, rss: rssKB * 1024, comm: String(fields[3]))
         }
     }
@@ -2429,12 +2446,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         lastProcessFetch = now
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/bin/ps")
-            task.arguments = ProcessSnapshotParser.arguments
-            var env = ProcessInfo.processInfo.environment
-            env["LC_ALL"] = "C"
-            task.environment = env
+            let task = ProcessSnapshotParser.configuredProcess()
             let pipe = Pipe()
             let errorPipe = Pipe()
             task.standardOutput = pipe
@@ -2451,13 +2463,11 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
                     let stderr = String(data: errorPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     errorMessage = stderr.isEmpty ? "Errore ps (codice \(task.terminationStatus))" : "Errore ps: \(stderr)"
-                } else if let output = String(data: outputData, encoding: .utf8) {
-                    items = ProcessSnapshotParser.parse(output)
+                } else {
+                    items = ProcessSnapshotParser.parse(outputData)
                     if items.isEmpty {
                         errorMessage = "ps non ha restituito processi validi"
                     }
-                } else {
-                    errorMessage = "Output ps non leggibile (UTF-8)"
                 }
             } catch {
                 errorMessage = "Impossibile eseguire ps: \(error.localizedDescription)"
@@ -2762,17 +2772,28 @@ assert(sample[0].pid == 123 && sample[0].rss == 1_073_741_824)
 assert(sample[0].comm == "/usr/local/bin/llama server")
 assert(sample[1].pid == 456 && sample[1].comm == "Google Chrome Helper")
 assert(ProcessSnapshotParser.parse("bogus input\n").isEmpty)
-let psCheck = Process()
-psCheck.executableURL = URL(fileURLWithPath: "/bin/ps")
-psCheck.arguments = ProcessSnapshotParser.arguments
+assert(ProcessSnapshotParser.parse(" 42  3,5  1024 /bin/example\n").first?.cpu == 3.5)
+assert(ProcessSnapshotParser.parse(" 42 -1.0 1024 /bin/example\n").isEmpty)
+var invalidName = Data(" 42 3.5 1024 /bin/".utf8)
+invalidName.append(0xff)
+invalidName.append(contentsOf: "\n 43 1.0 512 /bin/other\n".utf8)
+assert(ProcessSnapshotParser.parse(invalidName).count == 2)
+let psCheck = ProcessSnapshotParser.configuredProcess()
 let psOutput = Pipe()
 psCheck.standardOutput = psOutput
 try psCheck.run()
 let realProcesses = psOutput.fileHandleForReading.readDataToEndOfFile()
 psCheck.waitUntilExit()
 assert(psCheck.terminationStatus == 0)
-assert(!ProcessSnapshotParser.parse(String(data: realProcesses, encoding: .utf8) ?? "").isEmpty,
-       "macOS ps must return at least one parsed RSS process")
+let parsedRealProcesses = ProcessSnapshotParser.parse(realProcesses)
+if parsedRealProcesses.isEmpty {
+    // Print only numeric column prefixes, not executable paths or arguments.
+    let preview = String(decoding: realProcesses, as: UTF8.self).split(whereSeparator: \.isNewline).prefix(4).map {
+        $0.split(whereSeparator: \.isWhitespace).prefix(3).joined(separator: " ")
+    }.joined(separator: " | ")
+    FileHandle.standardError.write(Data("ps parse failure: \(realProcesses.count) bytes; numeric column preview: \(preview)\n".utf8))
+}
+assert(!parsedRealProcesses.isEmpty, "macOS ps must return at least one parsed RSS process")
 let normal = MemoryHealthAnalyzer.assess(pressureLevels: Array(repeating: 1, count: 30), swapRates: Array(repeating: 0, count: 30))
 assert(normal.severity == 0 && normal.status == "Memoria stabile")
 let briefYellow = MemoryHealthAnalyzer.assess(pressureLevels: [1, 1, 2, 2], swapRates: [0, 0, 0, 0])

@@ -61,3 +61,6 @@ off/on command is exposed yet. Verify the physical LED before and after;
 LSOF alone is not evidence that the actual light changed. Do not run during
 hardware diagnostics or firmware recovery. Normal MenuMeter builds cannot
 enable write commands, including with a runtime argument.
+
+### Observed Mac18,5 / macOS 27.0.1 behavior
+Unprivileged reads and enumeration of 2066 keys succeeded; the LED restore preflight returned IOKit 0xe00002c1 (kIOReturnNotPrivileged). The OFF request was not reached. A root-only local experiment may distinguish a normal administrator privilege requirement from an additional driver entitlement restriction; root is not guaranteed to work. Do not change SIP or attempt to bypass entitlement enforcement. No permanent helper has been installed.
