@@ -173,6 +173,32 @@ final class ToolManager {
 final class HubModel: ObservableObject {
     @Published var root: URL
     @Published var statuses: [String: ToolStatus] = [:]
+    @Published var ledPolicy: String?
+    static let ledHelper = "/Library/PrivilegedHelperTools/com.daniele.ledpulse"
+    private static func readLEDPolicy() -> String? {
+        guard FileManager.default.isExecutableFile(atPath: ledHelper),
+              let raw = try? String(contentsOfFile: "/private/var/db/com.daniele.ledpulse/mode", encoding: .utf8) else { return nil }
+        let mode = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["auto", "on", "off", "night"].contains(mode) ? mode : nil
+    }
+    func setLEDMode(_ mode: String) {
+        guard busy == nil, ledPolicy != nil, ["auto", "on", "off", "night"].contains(mode) else { return }
+        busy = "ledpulse"; failed = false; log = ""; message = "LEDPulse · \(mode)…"
+        queue.async {
+            let result = Result { try self.manager.command("/usr/bin/sudo", ["-n", Self.ledHelper, "led-set", mode]) }
+            let policy = Self.readLEDPolicy()
+            DispatchQueue.main.async {
+                self.busy = nil; self.ledPolicy = policy
+                switch result {
+                case .success(let output):
+                    self.message = "LEDPulse · policy updated"; self.log = output
+                case .failure(let error):
+                    self.failed = true; self.message = "LEDPulse · change failed"; self.log = error.localizedDescription
+                }
+                self.refresh()
+            }
+        }
+    }
     @Published var catalog: [ToolSpec] = []
     @Published var revision = ""
     @Published var syncStatus = "Not synchronized"
@@ -247,9 +273,11 @@ final class HubModel: ObservableObject {
         let tools = catalog, revisions = fingerprints
         queue.async {
             let result = Result { try self.snapshot(tools, revisions: revisions) }
+            let policy = Self.readLEDPolicy()
             DispatchQueue.main.async {
                 self.scanning = false
                 guard self.busy == nil else { return }
+                self.ledPolicy = policy
                 switch result {
                 case .success(let states): self.statuses = states
                 case .failure(let error): self.failed = true; self.message = error.localizedDescription
@@ -352,13 +380,14 @@ struct HubView: View {
                 HStack {
                     Text("TOOL LIBRARY").font(.system(size: 11, weight: .semibold)).tracking(1.2).foregroundColor(.secondary)
                     Spacer()
-                    Text("\(model.visible.count) tools").font(.caption).foregroundColor(.secondary)
+                    Text("\(model.visible.count + (showLEDCard ? 1 : 0)) tools").font(.caption).foregroundColor(.secondary)
                 }
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 265), spacing: 14)], spacing: 14) {
                         ForEach(model.visible) { tool in toolCard(tool) }
+                        if showLEDCard { ledCard }
                     }.padding(1)
-                    if model.visible.isEmpty {
+                    if model.visible.isEmpty && !showLEDCard {
                         VStack(spacing: 10) {
                             Image(systemName: "square.grid.2x2").font(.title2)
                             Text("No tools in this view.").font(.callout)
@@ -450,6 +479,50 @@ struct HubView: View {
             }
             Spacer(minLength: 0)
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).modifier(BrandPanel(dark: dark))
+    }
+
+    var showLEDCard: Bool {
+        // Do not advertise unavailable branch-only tools in the main catalog.
+        if model.ledPolicy == nil && !FileManager.default.fileExists(atPath: model.root.appendingPathComponent("tools/ledpulse/Makefile").path) { return false }
+        switch model.filter {
+        case "All tools": return true
+        case "Installed": return model.ledPolicy != nil
+        case "Available": return model.ledPolicy == nil
+        default: return false
+        }
+    }
+    var ledCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "lightbulb").font(.system(size: 23, weight: .medium))
+                    .foregroundColor(.orange).frame(width: 46, height: 46)
+                    .background(Color.orange.opacity(0.12)).cornerRadius(12)
+                Spacer()
+                Text(model.ledPolicy == nil ? "Setup required" : "Policy installed")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            Text("LEDPulse").font(.system(size: 16, weight: .semibold)).foregroundColor(PulseBrand.ink(dark))
+            Text("Mac mini front status light").font(.system(size: 12)).foregroundColor(.secondary)
+            Divider()
+            if let mode = model.ledPolicy {
+                Text("Configured mode: \(mode.capitalized)").font(.caption).foregroundColor(.secondary)
+                HStack(spacing: 5) {
+                    ForEach(["auto", "on", "off", "night"], id: \.self) { value in
+                        Button(value.capitalized) { model.setLEDMode(value) }
+                            .buttonStyle(.bordered).disabled(model.busy != nil || mode == value)
+                    }
+                }
+                Text("Night: 22:00–07:00 · boot restore (best effort)").font(.caption2).foregroundColor(.secondary)
+            } else {
+                Text("Run once in the trusted LEDPulse checkout:").font(.caption).foregroundColor(.secondary)
+                Text("make -C tools/ledpulse install-helper").font(.system(size: 10, design: .monospaced))
+                    .textSelection(.enabled)
+                Button("Copy setup command") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("make -C tools/ledpulse install-helper", forType: .string)
+                }.buttonStyle(.bordered)
+            }
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(BrandPanel(dark: dark))
     }
 
     func toolCard(_ tool: ToolSpec) -> some View {

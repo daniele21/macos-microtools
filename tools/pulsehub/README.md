@@ -11,3 +11,6 @@ Install locally from the launcher branch until its PR is merged:
 make test-pulsehub && make refresh-pulsehub
 ```
 Quit PulseHub before refreshing its binary. Login switches configure the next GUI login; existing agents are preserved. The RunnerPulse observer is not managed. External dependencies and TerminalClip shell integration are not installed automatically. See [BRAND.md](BRAND.md).
+
+## LEDPulse
+Install the protected helper once from the LEDPulse branch with `make -C tools/ledpulse install-helper`. The separate card reads its configured policy from the root-owned state file and changes it using four fixed `sudo -n` commands. It never prompts for or stores a password, executes checkout code as root, or claims physical LED state. Auto / On / Off / Night (22:00–07:00). ThermalPulse remains in MenuMeter. See PR #34 for the LEDPulse backend.
