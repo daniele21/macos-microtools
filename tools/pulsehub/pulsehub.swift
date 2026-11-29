@@ -8,6 +8,7 @@ struct ToolStatus {
     var running = false
     var login = false
     var version: String?
+    var update: UpdateState = .untracked
 }
 
 final class ToolManager {
@@ -20,6 +21,12 @@ final class ToolManager {
         p.executableURL = URL(fileURLWithPath: executable)
         p.arguments = args
         p.currentDirectoryURL = directory
+        if executable == "/usr/bin/git" {
+            var env = ProcessInfo.processInfo.environment
+            env["GIT_TERMINAL_PROMPT"] = "0"
+            env["GIT_ASKPASS"] = "/usr/bin/false"
+            p.environment = env
+        }
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
@@ -166,44 +173,83 @@ final class ToolManager {
 final class HubModel: ObservableObject {
     @Published var root: URL
     @Published var statuses: [String: ToolStatus] = [:]
+    @Published var catalog: [ToolSpec] = []
+    @Published var revision = ""
+    @Published var syncStatus = "Not synchronized"
     @Published var filter = "All tools"
     @Published var busy: String?
-    @Published var message = "Select a tool to manage it."
+    @Published var message = "Synchronizing main…"
     @Published var log = ""
     @Published var failed = false
-    private let manager = ToolManager()
+    private let manager: ToolManager
+    private let source: MainSource
     private let queue = DispatchQueue(label: "pulsehub.operations", qos: .userInitiated)
     private var timer: Timer?
+    private var syncTimer: Timer?
     private var scanning = false
+    private var fingerprints: [String: String] = [:]
+
     init() {
-        let path = UserDefaults.standard.string(forKey: "repositoryPath")
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Projects/macos-microtools").path
-        root = URL(fileURLWithPath: path)
-        refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.refresh() }
-    }
-    deinit { timer?.invalidate() }
-    func chooseRoot() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.directoryURL = root
-        panel.message = "Choose your trusted macos-microtools checkout."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard ToolSpec.all.contains(where: { $0.isAvailable(in: url) }) else {
-            failed = true; message = "This does not look like a macos-microtools checkout."; return
+        let manager = ToolManager()
+        self.manager = manager
+        let root = manager.home.appendingPathComponent("Library/Application Support/PulseHub/main-source", isDirectory: true)
+        self.root = root
+        self.source = MainSource(root: root) { args in
+            try manager.command("/usr/bin/git", ["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=20"] + args)
         }
-        root = url
-        UserDefaults.standard.set(url.path, forKey: "repositoryPath")
-        refresh()
+        sync()
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.refresh() }
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in self?.sync() }
+    }
+    deinit { timer?.invalidate(); syncTimer?.invalidate() }
+
+    func sync() {
+        guard busy == nil else { return }
+        busy = "catalog"
+        syncStatus = "Checking origin/main…"
+        queue.async {
+            var warning: String?
+            let result = Result { () -> CatalogSnapshot in
+                do { return try self.source.sync() }
+                catch {
+                    warning = error.localizedDescription
+                    return try self.source.cached()
+                }
+            }
+            DispatchQueue.main.async {
+                self.busy = nil
+                switch result {
+                case .success(let snapshot):
+                    self.catalog = snapshot.tools
+                    self.fingerprints = snapshot.fingerprints
+                    self.revision = String(snapshot.commit.prefix(8))
+                    self.syncStatus = warning == nil ? "main · \(self.revision)" : "Cached main · \(self.revision)"
+                    self.failed = warning != nil
+                    self.message = warning == nil ? "Catalog synchronized with main." : "Offline or sync failed; using last verified main."
+                    self.log = warning ?? ""
+                case .failure(let error):
+                    self.syncStatus = "Sync failed"
+                    self.failed = true
+                    self.message = "Could not synchronize main."
+                    self.log = warning ?? error.localizedDescription
+                    // Do not allow building from an unverified checkout.
+                    self.catalog = []
+                    self.fingerprints = [:]
+                    self.statuses = [:]
+                }
+                self.refresh()
+            }
+        }
     }
     func refresh() {
         guard busy == nil, !scanning else { return }
         scanning = true
+        let tools = catalog, revisions = fingerprints
         queue.async {
-            let result = Result { try self.snapshot() }
+            let result = Result { try self.snapshot(tools, revisions: revisions) }
             DispatchQueue.main.async {
                 self.scanning = false
+                guard self.busy == nil else { return }
                 switch result {
                 case .success(let states): self.statuses = states
                 case .failure(let error): self.failed = true; self.message = error.localizedDescription
@@ -211,13 +257,22 @@ final class HubModel: ObservableObject {
             }
         }
     }
-    private func snapshot() throws -> [String: ToolStatus] {
+    private func receipt(_ tool: ToolSpec) -> InstallReceipt? {
+        guard let data = UserDefaults.standard.data(forKey: "receipt.\(tool.id)") else { return nil }
+        return try? JSONDecoder().decode(InstallReceipt.self, from: data)
+    }
+    private func snapshot(_ tools: [ToolSpec], revisions: [String: String]) throws -> [String: ToolStatus] {
         let processes = try manager.processes()
-        return Dictionary(uniqueKeysWithValues: ToolSpec.all.map { ($0.id, manager.status($0, processes: processes)) })
+        return Dictionary(uniqueKeysWithValues: tools.map { tool in
+            var state = manager.status(tool, processes: processes)
+            let stamp = InstallReceipt.stamp(tool.executable(in: tool.installedURL(home: manager.home)))
+            state.update = InstallReceipt.status(installed: state.installed, receipt: receipt(tool), stamp: stamp, fingerprint: revisions[tool.id])
+            return (tool.id, state)
+        })
     }
     func perform(_ action: String, tool: ToolSpec) {
         guard busy == nil else { return }
-        let source = root
+        let tools = catalog, revisions = fingerprints
         busy = tool.id
         failed = false
         message = "\(action) · \(tool.name)…"
@@ -225,7 +280,17 @@ final class HubModel: ObservableObject {
         queue.async {
             let result = Result { () -> String in
                 switch action {
-                case "Install", "Rebuild": return try self.manager.install(tool, root: source)
+                case "Install", "Rebuild", "Update":
+                    let checked = try self.source.cached()
+                    guard let fingerprint = revisions[tool.id], checked.fingerprints[tool.id] == fingerprint else {
+                        throw HubFailure.message("Source changed; synchronize main again.")
+                    }
+                    let output = try self.manager.install(tool, root: self.root)
+                    if let stamp = InstallReceipt.stamp(tool.executable(in: tool.installedURL(home: self.manager.home))) {
+                        let receipt = InstallReceipt(fingerprint: fingerprint, executableStamp: stamp)
+                        UserDefaults.standard.set(try JSONEncoder().encode(receipt), forKey: "receipt.\(tool.id)")
+                    }
+                    return output
                 case "Start": try self.manager.start(tool)
                 case "Stop": try self.manager.stop(tool)
                 case "Restart": try self.manager.stop(tool); try self.manager.start(tool)
@@ -235,7 +300,7 @@ final class HubModel: ObservableObject {
                 }
                 return ""
             }
-            let states = try? self.snapshot()
+            let states = try? self.snapshot(tools, revisions: revisions)
             DispatchQueue.main.async {
                 self.busy = nil
                 if let states = states { self.statuses = states }
@@ -253,12 +318,13 @@ final class HubModel: ObservableObject {
         }
     }
     var visible: [ToolSpec] {
-        ToolSpec.all.filter { tool in
+        catalog.filter { tool in
             let status = statuses[tool.id] ?? ToolStatus()
             switch filter {
             case "Installed": return status.installed
             case "Running": return status.running
-            case "Available": return !status.installed && tool.isAvailable(in: root)
+            case "Available": return !status.installed
+            case "Updates": return status.update == .available
             default: return true
             }
         }
@@ -269,7 +335,7 @@ struct HubView: View {
     @ObservedObject var model: HubModel
     @Environment(\.colorScheme) var scheme
     var dark: Bool { scheme == .dark }
-    let filters = ["All tools", "Installed", "Running", "Available"]
+    let filters = ["All tools", "Installed", "Running", "Available", "Updates"]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -281,6 +347,7 @@ struct HubView: View {
                     metric("Installed", "checkmark.circle", model.statuses.values.filter { $0.installed }.count, PulseBrand.action(dark))
                     metric("Running", "waveform.path", model.statuses.values.filter { $0.running }.count, PulseBrand.running(dark))
                     metric("At login", "power", model.statuses.values.filter { $0.login }.count, PulseBrand.module("portpulse", dark: dark))
+                    metric("Updates", "arrow.down.circle", model.statuses.values.filter { $0.update == .available }.count, PulseBrand.action(dark))
                 }
                 HStack {
                     Text("TOOL LIBRARY").font(.system(size: 11, weight: .semibold)).tracking(1.2).foregroundColor(.secondary)
@@ -332,14 +399,14 @@ struct HubView: View {
             }
             Spacer()
             VStack(alignment: .leading, spacing: 10) {
-                Label("DEVELOPER MODE", systemImage: "folder").font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)
-                Text(model.root.path).font(.caption).foregroundColor(.secondary).lineLimit(3).truncationMode(.middle)
-                Button("Choose repository…") { model.chooseRoot() }.disabled(model.busy != nil)
+                Label("SOURCE · MAIN", systemImage: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)
+                Text(model.syncStatus).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                Button("Sync main now") { model.sync() }.disabled(model.busy != nil)
             }.padding(12).frame(maxWidth: .infinity, alignment: .leading).modifier(BrandPanel(dark: dark))
             HStack {
                 Label("Local control", systemImage: "laptopcomputer").font(.caption2).foregroundColor(.secondary)
                 Spacer()
-                Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1")
+                Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0")
                     .font(.caption2.monospacedDigit()).foregroundColor(.secondary)
             }
         }.padding(18).frame(width: 228).background(PulseBrand.sidebar(dark))
@@ -352,7 +419,7 @@ struct HubView: View {
                 Text("A modular control center for macOS.").font(.system(size: 13)).foregroundColor(.secondary)
             }
             Spacer()
-            Button { model.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+            Button { model.sync() } label: { Label("Sync main", systemImage: "arrow.clockwise") }
                 .disabled(model.busy != nil)
         }
     }
@@ -404,7 +471,11 @@ struct HubView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(tool.name).font(.system(size: 16, weight: .semibold)).foregroundColor(PulseBrand.ink(dark))
                 Text(tool.detail).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(2)
-                Text(state.version.map { "Version \($0)" } ?? (available ? "Local checkout" : "Source unavailable")).font(.caption2).foregroundColor(.secondary)
+                Text(state.version.map { "Version \($0)" } ?? (available ? "main" : "Source unavailable")).font(.caption2).foregroundColor(.secondary)
+                if state.installed {
+                    Text(state.update == .available ? "Update available" : state.update == .current ? "Up to date" : "Untracked · rebuild to track")
+                        .font(.caption2).foregroundColor(state.update == .available ? PulseBrand.action(dark) : .secondary)
+                }
             }
             Divider()
             HStack(spacing: 8) {
@@ -412,7 +483,7 @@ struct HubView: View {
                     Button { model.perform(state.running ? "Stop" : "Start", tool: tool) } label: {
                         Label(state.running ? "Stop" : "Start", systemImage: state.running ? "stop.fill" : "play.fill")
                     }.buttonStyle(.borderedProminent).tint(state.running ? Color.secondary : PulseBrand.action(dark))
-                    Button("Rebuild") { model.perform("Rebuild", tool: tool) }.disabled(!available)
+                    Button(state.update == .available ? "Update" : "Rebuild") { model.perform(state.update == .available ? "Update" : "Rebuild", tool: tool) }.disabled(!available)
                     Menu {
                         Button("Restart") { model.perform("Restart", tool: tool) }
                         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([tool.installedURL(home: FileManager.default.homeDirectoryForCurrentUser)]) }

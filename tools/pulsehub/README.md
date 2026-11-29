@@ -1,19 +1,13 @@
-# PulseHub
+# PulseHub — main catalog
 
-A regular desktop app (Dock and Spotlight, no menu-bar item) for managing the six tools on main.
+PulseHub is a normal desktop application. Its source of truth is the remote main branch of daniele21/macos-microtools. It keeps an isolated checkout in ~/Library/Application Support/PulseHub/main-source; it never pulls, changes branches, or writes to your developer checkout. Git and Command Line Tools are required. If the repository requires authentication, configure Git credentials in macOS first; interactive terminal prompts are disabled.
 
+The catalog checks main on launch, every five minutes while open, and with Sync main. New conventional app tools appear without a PulseHub rebuild: add tools/<id>/Info.plist with CFBundlePackageType APPL, CFBundleExecutable matching the bundle name, a unique CFBundleIdentifier, and a root Makefile build-<id> target producing bin/<Name>.app. MenuMeter and TerminalClip retain their historical layouts. Optional tools/<id>/pulsehub.json supports detail, symbol (SF Symbol), and loginLabel. Experimental one-shot CLIs or tools without this build contract are intentionally not offered as installable services. PulseHub excludes itself. No separate manually maintained list of applications.
+
+Updates are detected by the Git tree of the tool, shared sources, and the root Makefile; shared/Makefile changes conservatively flag all tracked installs. A receipt records the fingerprint and executable file metadata on successful install/rebuild. Previously installed or externally replaced executables are untracked until rebuilt by PulseHub. Sync updates the catalog, not running binaries; use Update or Rebuild to install deliberately. Build before stopping, preserve prior running state, and verify bundle identity/signature. Offline, the last verified main checkout can be used, with visible status. Failed initial sync blocks installation. No auto-update while closed, no self-updater for the PulseHub binary.
+
+Install locally from the launcher branch until its PR is merged:
 ```sh
-make test-pulsehub
-make refresh-pulsehub
+make test-pulsehub && make refresh-pulsehub
 ```
-
-Installed at ~/Applications/PulseHub.app. Requires macOS 13+ and Command Line Tools for local builds. Choose a trusted repository checkout in the sidebar (default ~/Projects/macos-microtools). Install/Rebuild compiles that checkout, not a remote release. No automatic git pull or branch switch. Existing tool paths are preserved (~/.local/opt and ~/.local/bin). Updates build first, stage the artifact, verify bundle identity/signature, and preserve the previous install if replacement fails. A running tool is restarted after replacement; a stopped tool stays stopped. Start/Stop/Restart target the exact installed executable path, never a generic process name. Closing PulseHub does not intentionally stop the tools.
-
-Login switches represent configured plist presence, not successful login execution. Newly enabled agents launch at the next GUI login; existing agents are preserved. Disabling an already-loaded direct-executable agent may stop that process. The RunnerPulse observer is not managed by the launcher. TerminalClip's shell integration and other tools' external dependencies are not configured by PulseHub.
-
-This MVP does not support GitHub release downloads, automatic version comparison, uninstall, update-all, centralized settings, or tools that remain on other feature branches. Rebuild uses the source revision already checked out. Bundle installs outside the repository's standard paths are not managed. The launcher has no background service and only polls while open.
-
-For native testing, run the commands above and exercise install/start/stop/restart/login on a disposable account or test tool. The registry test never changes installed tools.
-
-Brand guidelines and asset generation: [BRAND.md](BRAND.md).
-Quit the launcher before running `make refresh-pulsehub`.
+Quit PulseHub before refreshing its binary. Login switches configure the next GUI login; existing agents are preserved. The RunnerPulse observer is not managed. External dependencies and TerminalClip shell integration are not installed automatically. See [BRAND.md](BRAND.md).

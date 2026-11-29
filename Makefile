@@ -318,7 +318,7 @@ status-llmpulse-login:
 # PulseHub: standalone desktop launcher, not a menu-bar status item.
 .PHONY: build-pulsehub install-pulsehub refresh-pulsehub test-pulsehub
 PULSEHUB_TARGET = $(shell uname -m)-apple-macosx13.0
-PULSEHUB_SOURCES = tools/pulsehub/ToolSpec.swift tools/pulsehub/PulseBrand.swift tools/pulsehub/pulsehub.swift
+PULSEHUB_SOURCES = tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/PulseBrand.swift tools/pulsehub/pulsehub.swift
 PULSEHUB_ASSETS = tools/pulsehub/assets/render-brand.swift tools/pulsehub/build-icon.sh
 
 bin/PulseHub.app/Contents/MacOS/PulseHub: $(PULSEHUB_SOURCES) $(PULSEHUB_ASSETS) tools/pulsehub/Info.plist | bin
@@ -341,7 +341,7 @@ refresh-pulsehub:
 	open "$(HOME)/Applications/PulseHub.app"
 
 test-pulsehub: | bin
-	$(SWIFTC) tools/pulsehub/ToolSpec.swift tools/pulsehub/tests/main.swift -o bin/pulsehub-tests
+	$(SWIFTC) tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/tests/main.swift -o bin/pulsehub-tests
 	./bin/pulsehub-tests
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-pulsehub && plutil -lint bin/PulseHub.app/Contents/Info.plist && codesign --verify --strict bin/PulseHub.app && test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/PulseHub.app/Contents/Info.plist)" = false; fi
 	@/bin/bash -n tools/pulsehub/build-icon.sh
