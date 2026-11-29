@@ -267,110 +267,168 @@ final class HubModel: ObservableObject {
 
 struct HubView: View {
     @ObservedObject var model: HubModel
+    @Environment(\.colorScheme) var scheme
+    var dark: Bool { scheme == .dark }
     let filters = ["All tools", "Installed", "Running", "Available"]
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 15) {
-                HStack(spacing: 9) {
-                    Image(systemName: "square.grid.2x2.fill").font(.title2).foregroundColor(.accentColor)
-                    Text("PulseHub").font(.title2.bold())
-                }.padding(.bottom, 17)
-                Text("LIBRARY").font(.caption.weight(.semibold)).foregroundColor(.secondary)
-                ForEach(filters, id: \.self) { filter in
-                    Button { model.filter = filter } label: {
-                        HStack {
-                            Image(systemName: filter == "Running" ? "waveform.path" : filter == "Installed" ? "checkmark.circle" : filter == "Available" ? "arrow.down.circle" : "square.grid.2x2")
-                            Text(filter); Spacer()
-                        }.padding(9).background(model.filter == filter ? Color.accentColor.opacity(0.17) : Color.clear).cornerRadius(7)
-                    }.buttonStyle(.plain)
-                }
-                Spacer()
-                Text("DEVELOPER MODE").font(.caption.weight(.semibold)).foregroundColor(.secondary)
-                Text(model.root.path).font(.caption).foregroundColor(.secondary).lineLimit(3).truncationMode(.middle)
-                Button("Choose repository…") { model.chooseRoot() }.disabled(model.busy != nil)
-                Text("v0.1.0").font(.caption2).foregroundColor(.secondary)
-            }.padding(20).frame(width: 210).background(Color(nsColor: .controlBackgroundColor))
+            sidebar
             Divider()
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(model.filter).font(.largeTitle.bold())
-                        Text("Manage your independent macOS utilities.").foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    Button { model.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                        .disabled(model.busy != nil)
-                }
+            VStack(alignment: .leading, spacing: 18) {
+                header
                 HStack(spacing: 12) {
-                    metric("Installed", model.statuses.values.filter { $0.installed }.count)
-                    metric("Running", model.statuses.values.filter { $0.running }.count)
-                    metric("At login", model.statuses.values.filter { $0.login }.count)
+                    metric("Installed", "checkmark.circle", model.statuses.values.filter { $0.installed }.count, PulseBrand.action(dark))
+                    metric("Running", "waveform.path", model.statuses.values.filter { $0.running }.count, PulseBrand.running(dark))
+                    metric("At login", "power", model.statuses.values.filter { $0.login }.count, PulseBrand.module("portpulse", dark: dark))
+                }
+                HStack {
+                    Text("TOOL LIBRARY").font(.system(size: 11, weight: .semibold)).tracking(1.2).foregroundColor(.secondary)
+                    Spacer()
+                    Text("\(model.visible.count) tools").font(.caption).foregroundColor(.secondary)
                 }
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 270), spacing: 14)], spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 265), spacing: 14)], spacing: 14) {
                         ForEach(model.visible) { tool in toolCard(tool) }
                     }.padding(1)
-                    if model.visible.isEmpty { Text("No tools in this view.").foregroundColor(.secondary).padding(28) }
+                    if model.visible.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "square.grid.2x2").font(.title2)
+                            Text("No tools in this view.").font(.callout)
+                        }.foregroundColor(.secondary).frame(maxWidth: .infinity).padding(40)
+                    }
                 }
-                Divider()
-                HStack {
-                    if model.busy != nil { ProgressView().controlSize(.small) }
-                    else { Image(systemName: model.failed ? "exclamationmark.triangle" : "info.circle").foregroundColor(model.failed ? .orange : .secondary) }
-                    Text(model.message).font(.callout).lineLimit(2)
-                    Spacer()
-                }
-                if !model.log.isEmpty {
-                    ScrollView { Text(model.log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                        .frame(maxHeight: 95)
-                }
+                footer
             }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(PulseBrand.canvas(dark))
         }.frame(minWidth: 850, minHeight: 610)
+            .tint(PulseBrand.action(dark))
+            .accentColor(PulseBrand.action(dark))
     }
-    func metric(_ label: String, _ value: Int) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.caption).foregroundColor(.secondary)
-            Text(String(value)).font(.title.bold()).monospacedDigit()
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
-            .background(Color(nsColor: .controlBackgroundColor)).cornerRadius(10)
+
+    var sidebar: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                BrandMark().frame(width: 42, height: 42)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("PulseHub").font(.system(size: 22, weight: .bold)).foregroundColor(PulseBrand.ink(dark))
+                    Text("Your tools, under control.").font(.system(size: 10)).foregroundColor(.secondary)
+                }
+            }.padding(.bottom, 14)
+            Text("LIBRARY").font(.system(size: 11, weight: .semibold)).tracking(1.2).foregroundColor(.secondary)
+            VStack(spacing: 4) {
+                ForEach(filters, id: \.self) { filter in
+                    Button { model.filter = filter } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: filter == "Running" ? "waveform.path" : filter == "Installed" ? "checkmark.circle" : filter == "Available" ? "arrow.down.circle" : "square.grid.2x2")
+                                .frame(width: 18)
+                            Text(filter); Spacer()
+                        }.font(.system(size: 13, weight: model.filter == filter ? .semibold : .regular))
+                            .foregroundColor(model.filter == filter ? PulseBrand.action(dark) : PulseBrand.ink(dark))
+                            .padding(10).background(model.filter == filter ? PulseBrand.blue.opacity(dark ? 0.18 : 0.10) : Color.clear)
+                            .cornerRadius(8).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+            Spacer()
+            VStack(alignment: .leading, spacing: 10) {
+                Label("DEVELOPER MODE", systemImage: "folder").font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)
+                Text(model.root.path).font(.caption).foregroundColor(.secondary).lineLimit(3).truncationMode(.middle)
+                Button("Choose repository…") { model.chooseRoot() }.disabled(model.busy != nil)
+            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).modifier(BrandPanel(dark: dark))
+            HStack {
+                Label("Local control", systemImage: "laptopcomputer").font(.caption2).foregroundColor(.secondary)
+                Spacer()
+                Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1")
+                    .font(.caption2.monospacedDigit()).foregroundColor(.secondary)
+            }
+        }.padding(18).frame(width: 228).background(PulseBrand.sidebar(dark))
     }
+
+    var header: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(model.filter).font(.system(size: 30, weight: .bold)).foregroundColor(PulseBrand.ink(dark))
+                Text("A modular control center for macOS.").font(.system(size: 13)).foregroundColor(.secondary)
+            }
+            Spacer()
+            Button { model.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                .disabled(model.busy != nil)
+        }
+    }
+
+    var footer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 9) {
+                if model.busy != nil { ProgressView().controlSize(.small) }
+                else { Image(systemName: model.failed ? "exclamationmark.triangle" : "info.circle").foregroundColor(model.failed ? .orange : PulseBrand.action(dark)) }
+                Text(model.message).font(.callout).lineLimit(2)
+                Spacer()
+            }
+            if !model.log.isEmpty {
+                ScrollView {
+                    Text(model.log).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxHeight: 95)
+            }
+        }.padding(12).modifier(BrandPanel(dark: dark))
+    }
+
+    func metric(_ label: String, _ symbol: String, _ value: Int, _ color: Color) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 19, weight: .medium)).foregroundColor(color)
+                .frame(width: 40, height: 40).background(color.opacity(0.10)).cornerRadius(11)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).font(.caption).foregroundColor(.secondary)
+                Text(String(value)).font(.system(size: 25, weight: .semibold)).monospacedDigit().foregroundColor(PulseBrand.ink(dark))
+            }
+            Spacer(minLength: 0)
+        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).modifier(BrandPanel(dark: dark))
+    }
+
     func toolCard(_ tool: ToolSpec) -> some View {
         let state = model.statuses[tool.id] ?? ToolStatus()
+        let known = model.statuses[tool.id] != nil
         let available = tool.isAvailable(in: model.root)
+        let accent = PulseBrand.module(tool.id, dark: dark)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 Image(systemName: tool.symbol).font(.system(size: 23, weight: .medium))
-                    .foregroundColor(.accentColor).frame(width: 43, height: 43)
-                    .background(Color.accentColor.opacity(0.12)).cornerRadius(10)
+                    .foregroundColor(accent).frame(width: 46, height: 46)
+                    .background(accent.opacity(0.12)).cornerRadius(12)
                 Spacer()
-                HStack(spacing: 5) {
-                    Circle().fill(state.running ? Color.green : Color.secondary).frame(width: 7, height: 7)
-                    Text(state.running ? "Running" : state.installed ? "Stopped" : "Not installed").font(.caption)
-                }.foregroundColor(.secondary)
+                HStack(spacing: 6) {
+                    Circle().fill(state.running ? PulseBrand.running(dark) : Color.secondary).frame(width: 7, height: 7)
+                    Text(!known ? "Checking…" : state.running ? "Running" : state.installed ? "Stopped" : "Not installed").font(.system(size: 11, weight: .medium))
+                }.foregroundColor(state.running ? PulseBrand.running(dark) : .secondary)
             }
-            Text(tool.name).font(.headline)
-            Text(tool.detail).font(.caption).foregroundColor(.secondary).lineLimit(2)
-            Text(state.version.map { "Version \($0)" } ?? (available ? "Local checkout" : "Source unavailable")).font(.caption2).foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(tool.name).font(.system(size: 16, weight: .semibold)).foregroundColor(PulseBrand.ink(dark))
+                Text(tool.detail).font(.system(size: 12)).foregroundColor(.secondary).lineLimit(2)
+                Text(state.version.map { "Version \($0)" } ?? (available ? "Local checkout" : "Source unavailable")).font(.caption2).foregroundColor(.secondary)
+            }
             Divider()
-            HStack {
+            HStack(spacing: 8) {
                 if state.installed {
-                    Button(state.running ? "Stop" : "Start") { model.perform(state.running ? "Stop" : "Start", tool: tool) }
+                    Button { model.perform(state.running ? "Stop" : "Start", tool: tool) } label: {
+                        Label(state.running ? "Stop" : "Start", systemImage: state.running ? "stop.fill" : "play.fill")
+                    }.buttonStyle(.borderedProminent).tint(state.running ? Color.secondary : PulseBrand.action(dark))
                     Button("Rebuild") { model.perform("Rebuild", tool: tool) }.disabled(!available)
                     Menu {
                         Button("Restart") { model.perform("Restart", tool: tool) }
                         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([tool.installedURL(home: FileManager.default.homeDirectoryForCurrentUser)]) }
                     } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
                 } else {
-                    Button("Install") { model.perform("Install", tool: tool) }.disabled(!available)
+                    Button { model.perform("Install", tool: tool) } label: {
+                        Label("Install", systemImage: "arrow.down.circle")
+                    }.buttonStyle(.borderedProminent).disabled(!available)
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
             Toggle("Launch at login", isOn: Binding(get: { state.login }, set: { model.perform($0 ? "Enable login" : "Disable login", tool: tool) }))
                 .toggleStyle(.switch).controlSize(.small).disabled(!state.installed && !state.login)
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 13).fill(Color(nsColor: .controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.secondary.opacity(0.16)))
-            .disabled(model.busy != nil || model.statuses[tool.id] == nil)
+            .modifier(BrandPanel(dark: dark))
+            .disabled(model.busy != nil || !known)
     }
 }
 
