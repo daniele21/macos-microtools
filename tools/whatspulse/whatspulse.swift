@@ -357,13 +357,12 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
 
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
-    private static let menuWidth = PulseMenuBar.width(["99+", "–"])
     private var item: NSStatusItem!
     private let popover = NSPopover()
     private let controller = WhatsPulseViewController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item = PulseMenuBar.make(width: Self.menuWidth)
+        item = PulseMenuBar.make()
         if let button = item.button {
             PulseMenuBar.apply(item, symbol: "message", label: "–")
             button.toolTip = "WhatsPulse — WhatsApp Web"
