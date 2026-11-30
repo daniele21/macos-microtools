@@ -1,0 +1,24 @@
+name: Shared menu bar contract
+on:
+  pull_request:
+    paths:
+      - 'tools/**'
+      - 'Makefile'
+      - '.github/workflows/menubar-contract.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/**'
+      - 'Makefile'
+      - '.github/workflows/menubar-contract.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test-menubar-contract
+      - run: bash tools/shared/check-menubar-contract.sh --build
+      - run: bin/LLMPulse.app/Contents/MacOS/LLMPulse --test-menu-layout
