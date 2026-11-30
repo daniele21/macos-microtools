@@ -33,6 +33,77 @@ enum BadgeState: String {
     }
 }
 
+enum PulseTab: Int, CaseIterable {
+    case notifications, messages, network, feed
+
+    var title: String {
+        switch self {
+        case .notifications: return "Notifications"
+        case .messages: return "Messages"
+        case .network: return "Network"
+        case .feed: return "Feed"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .notifications: return "bell"
+        case .messages: return "bubble.left"
+        case .network: return "person.2"
+        case .feed: return "rectangle.stack"
+        }
+    }
+
+    var path: String {
+        switch self {
+        case .notifications: return "/notifications/"
+        case .messages: return "/messaging/"
+        case .network: return "/mynetwork/"
+        case .feed: return "/feed/"
+        }
+    }
+
+    var url: URL { URL(string: "https://www.linkedin.com" + path)! }
+
+    static func forURL(_ url: URL?) -> PulseTab? {
+        guard BadgeState.trusted(url), let url else { return nil }
+        return allCases.first {
+            let prefix = String($0.path.dropLast())
+            return url.path == prefix || url.path.hasPrefix($0.path)
+        }
+    }
+
+    static func openingTab(remember: Bool, stored: Int?) -> PulseTab {
+        guard remember, let stored, let tab = PulseTab(rawValue: stored) else { return .notifications }
+        return tab
+    }
+}
+
+enum PulseSize: Int, CaseIterable {
+    case compact, standard, large
+
+    var title: String {
+        switch self {
+        case .compact: return "Compact"
+        case .standard: return "Standard"
+        case .large: return "Large"
+        }
+    }
+
+    var preferred: CGSize {
+        switch self {
+        case .compact: return CGSize(width: 440, height: 480)
+        case .standard: return CGSize(width: 480, height: 680)
+        case .large: return CGSize(width: 620, height: 800)
+        }
+    }
+
+    func fitting(_ available: CGSize) -> CGSize {
+        CGSize(width: min(preferred.width, max(1, available.width - 24)),
+               height: min(preferred.height, max(1, available.height - 44)))
+    }
+}
+
 #if LINKEDINPULSE_TEST
 @main struct LinkedInPulseTests {
     static func main() {
@@ -54,7 +125,18 @@ enum BadgeState: String {
         precondition(!BadgeState.isAuth(URL(string: "https://www.linkedin.com/in/login")))
         precondition(BadgeState.isFeed(URL(string: "https://www.linkedin.com/feed/?x=1")))
         precondition(!BadgeState.isFeed(URL(string: "https://www.linkedin.com/notifications/")))
-        print("LinkedInPulse core tests passed")
+        precondition(PulseTab.forURL(URL(string: "https://www.linkedin.com/messaging/thread/123/")) == .messages)
+        precondition(PulseTab.forURL(URL(string: "https://www.linkedin.com/notifications?x=1")) == .notifications)
+        precondition(PulseTab.forURL(URL(string: "https://www.linkedin.com/feed/update/123")) == .feed)
+        precondition(PulseTab.forURL(URL(string: "https://www.linkedin.com/in/feed")) == nil)
+        precondition(PulseTab.forURL(URL(string: "https://evil.example/notifications/")) == nil)
+        precondition(PulseTab.forURL(URL(string: "https://www.linkedin.com/notifications-extra/")) == nil)
+        precondition(PulseTab.openingTab(remember: false, stored: 1) == .notifications)
+        precondition(PulseTab.openingTab(remember: true, stored: 1) == .messages)
+        precondition(PulseTab.openingTab(remember: true, stored: 99) == .notifications)
+        precondition(PulseSize.standard.fitting(CGSize(width: 1440, height: 900)) == CGSize(width: 480, height: 680))
+        precondition(PulseSize.large.fitting(CGSize(width: 500, height: 600)) == CGSize(width: 476, height: 556))
+        print("LinkedInPulse core and presentation tests passed")
     }
 }
 #else
@@ -113,14 +195,25 @@ private final class BadgeDot: NSView {
 private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, NSPopoverDelegate {
     private let feed = URL(string: "https://www.linkedin.com/feed/")!
     private let notifications = URL(string: "https://www.linkedin.com/notifications/")!
-    private let messages = URL(string: "https://www.linkedin.com/messaging/")!
-    private let network = URL(string: "https://www.linkedin.com/mynetwork/")!
     private let defaults = UserDefaults.standard
     private let statusItem = NSStatusBar.system.statusItem(withLength: 28)
     private let popover = NSPopover()
     private let dot = BadgeDot(frame: NSRect(x: 0, y: 0, width: 7, height: 7))
     private let info = NSTextField(labelWithString: "Connecting…")
-    private let probeToggle = NSButton(checkboxWithTitle: "Experimental badge", target: nil, action: nil)
+    private let tabs = NSSegmentedControl()
+    private let spinner = NSProgressIndicator()
+    private let retry = NSButton(title: "Retry", target: nil, action: nil)
+    private let pinButton = NSButton()
+    private let settingsButton = NSButton()
+    private var keyMonitor: Any?
+    private var pinned = false
+    private var failedURL: URL?
+    private var requestedURL: URL?
+    private var rememberSection: Bool { defaults.bool(forKey: "rememberSection") }
+    private var sizePreset: PulseSize {
+        guard let raw = defaults.object(forKey: "popoverSize") as? Int else { return .standard }
+        return PulseSize(rawValue: raw) ?? .standard
+    }
     private var web: WKWebView!
     private var titleObservation: NSKeyValueObservation?
     private var urlObservation: NSKeyValueObservation?
@@ -147,6 +240,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.invalidateProbe()
+                self.updatePresentation()
                 self.sample()
             }
         }
@@ -154,6 +248,18 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
             DispatchQueue.main.async { self?.sample() }
         }
         timer?.tolerance = 3
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.popover.isShown,
+                  event.window === self.popover.contentViewController?.view.window,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  let key = event.charactersIgnoringModifiers?.lowercased() else { return event }
+            if let number = Int(key), let tab = PulseTab(rawValue: number - 1) {
+                self.open(tab)
+                return nil
+            }
+            if key == "r" { self.refresh(); return nil }
+            return event
+        }
         load(feed)
     }
 
@@ -190,66 +296,216 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         setState(.unknown)
     }
 
-    private func button(_ title: String, _ action: Selector) -> NSButton {
-        let b = NSButton(title: title, target: self, action: action)
-        b.bezelStyle = .rounded
-        b.controlSize = .small
-        return b
+    private func configureIcon(_ button: NSButton, symbol: String, title: String, action: Selector) {
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        button.imagePosition = .imageOnly
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.target = self
+        button.action = action
+        button.toolTip = title
+        button.setAccessibilityLabel(title)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 30),
+            button.heightAnchor.constraint(equalToConstant: 28)
+        ])
+    }
+
+    private func updatePin() {
+        popover.behavior = pinned ? .applicationDefined : .transient
+        let label = pinned ? "Unpin popover" : "Pin popover"
+        pinButton.image = NSImage(systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: label)
+        pinButton.contentTintColor = pinned ? .systemBlue : .secondaryLabelColor
+        pinButton.toolTip = label
+        pinButton.setAccessibilityLabel(label)
     }
 
     private func configurePopover() {
         let vc = NSViewController()
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 650))
+        let root = NSView(frame: NSRect(origin: .zero, size: sizePreset.preferred))
         vc.view = root
+
+        let mark = NSTextField(labelWithString: "in")
+        mark.font = .systemFont(ofSize: 21, weight: .heavy)
+        mark.textColor = .systemBlue
         let heading = NSTextField(labelWithString: "LinkedInPulse")
-        heading.font = .systemFont(ofSize: 14, weight: .semibold)
+        heading.font = .systemFont(ofSize: 15, weight: .semibold)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let header = NSStackView(views: [heading, spacer, button("↗ Open", #selector(openExternal)), button("Quit", #selector(quit))])
+        let reload = NSButton()
+        let external = NSButton()
+        configureIcon(reload, symbol: "arrow.clockwise", title: "Refresh (⌘R)", action: #selector(refresh))
+        configureIcon(external, symbol: "arrow.up.right.square", title: "Open in browser", action: #selector(openExternal))
+        configureIcon(pinButton, symbol: "pin", title: "Pin popover", action: #selector(togglePin))
+        configureIcon(settingsButton, symbol: "gearshape", title: "Settings", action: #selector(showSettings(_:)))
+        let header = NSStackView(views: [mark, heading, spacer, reload, external, pinButton, settingsButton])
         header.orientation = .horizontal
-        let tabs = NSStackView(views: [
-            button("Notifications", #selector(showNotifications)),
-            button("Messages", #selector(showMessages)),
-            button("Network", #selector(showNetwork)),
-            button("Feed", #selector(showFeed)),
-            button("↻", #selector(refresh))
-        ])
-        tabs.orientation = .horizontal
-        tabs.spacing = 5
+        header.alignment = .centerY
+        header.spacing = 6
+
+        tabs.segmentCount = PulseTab.allCases.count
+        tabs.segmentStyle = .rounded
+        tabs.trackingMode = .selectOne
+        tabs.controlSize = .regular
+        tabs.target = self
+        tabs.action = #selector(selectTab)
+        tabs.setAccessibilityLabel("LinkedIn sections")
+        for tab in PulseTab.allCases {
+            tabs.setLabel(tab.title, forSegment: tab.rawValue)
+            tabs.setImage(NSImage(systemSymbolName: tab.symbol, accessibilityDescription: nil), forSegment: tab.rawValue)
+        }
+
+        let topRule = NSBox()
+        topRule.boxType = .separator
+        let bottomRule = NSBox()
+        bottomRule.boxType = .separator
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        spinner.translatesAutoresizingMaskIntoConstraints = false
         info.font = .systemFont(ofSize: 11)
         info.textColor = .secondaryLabelColor
         info.lineBreakMode = .byTruncatingTail
-        probeToggle.target = self
-        probeToggle.action = #selector(toggleExperimental)
-        probeToggle.controlSize = .small
-        probeToggle.state = experimental ? .on : .off
-        probeToggle.toolTip = "Optional read-only inspection of LinkedIn's visible notification badge. May be restricted by LinkedIn's terms."
-        let footer = NSStackView(views: [info, NSView(), probeToggle])
+        info.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        retry.target = self
+        retry.action = #selector(refresh)
+        retry.bezelStyle = .rounded
+        retry.controlSize = .small
+        retry.isHidden = true
+        let local = NSTextField(labelWithString: "Local WebView")
+        local.font = .systemFont(ofSize: 10, weight: .medium)
+        local.textColor = .secondaryLabelColor
+        let footerSpacer = NSView()
+        footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let footer = NSStackView(views: [spinner, info, retry, footerSpacer, local])
         footer.orientation = .horizontal
-        footer.spacing = 5
-        for child in [header, tabs, web!, footer] as [NSView] {
+        footer.alignment = .centerY
+        footer.spacing = 6
+
+        for child in [header, tabs, topRule, web!, bottomRule, footer] as [NSView] {
             child.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(child)
         }
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            header.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            tabs.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8),
+            header.heightAnchor.constraint(equalToConstant: 30),
+            tabs.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
             tabs.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            tabs.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor),
-            web.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 8),
+            tabs.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            tabs.heightAnchor.constraint(equalToConstant: 28),
+            topRule.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 8),
+            topRule.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            topRule.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            topRule.heightAnchor.constraint(equalToConstant: 1),
+            web.topAnchor.constraint(equalTo: topRule.bottomAnchor),
             web.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            web.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+            web.bottomAnchor.constraint(equalTo: bottomRule.topAnchor),
+            bottomRule.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bottomRule.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bottomRule.heightAnchor.constraint(equalToConstant: 1),
+            bottomRule.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -5),
             footer.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             footer.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10)
+            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -5),
+            footer.heightAnchor.constraint(equalToConstant: 22),
+            spinner.widthAnchor.constraint(equalToConstant: 16),
+            spinner.heightAnchor.constraint(equalToConstant: 16)
         ])
         popover.contentViewController = vc
-        popover.contentSize = NSSize(width: 480, height: 650)
-        popover.behavior = .transient
+        popover.contentSize = sizePreset.preferred
         popover.delegate = self
+        updatePin()
+        updatePresentation()
+    }
+
+    private func fitPopover() {
+        let screen = statusItem.button?.window?.screen ?? NSScreen.main
+        popover.contentSize = screen.map { sizePreset.fitting($0.visibleFrame.size) } ?? sizePreset.preferred
+    }
+
+    private func updatePresentation() {
+        guard web != nil else { return }
+        tabs.selectedSegment = PulseTab.forURL(requestedURL ?? web.url)?.rawValue ?? -1
+        let busy = !navigationFailed && (web.isLoading || requestedURL != nil)
+        if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        spinner.isHidden = !busy
+        retry.isHidden = !navigationFailed
+        if navigationFailed {
+            info.stringValue = "Could not load LinkedIn"
+            info.textColor = .systemRed
+        } else if busy {
+            info.stringValue = "Loading…"
+            info.textColor = .secondaryLabelColor
+        } else {
+            info.textColor = .secondaryLabelColor
+            switch state {
+            case .unread: info.stringValue = "Unread notifications"
+            case .clear: info.stringValue = "No unread notifications"
+            case .signedOut: info.stringValue = "Sign in to LinkedIn"
+            case .unknown: info.stringValue = "Badge unconfirmed"
+            }
+        }
+        info.toolTip = info.stringValue
+        tabs.setImage(NSImage(systemSymbolName: state == .unread ? "bell.badge" : "bell",
+                              accessibilityDescription: state == .unread ? "Unread notifications" : "Notifications"),
+                      forSegment: PulseTab.notifications.rawValue)
+    }
+
+    @objc private func togglePin() {
+        pinned.toggle()
+        updatePin()
+    }
+
+    @objc private func selectTab() {
+        if let tab = PulseTab(rawValue: tabs.selectedSegment) { open(tab) }
+    }
+
+    private func open(_ tab: PulseTab) {
+        defaults.set(tab.rawValue, forKey: "lastSection")
+        if PulseTab.forURL(requestedURL ?? web.url) != tab || navigationFailed { load(tab.url) }
+        else { updatePresentation() }
+    }
+
+    @objc private func showSettings(_ sender: NSButton) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func item(_ title: String, action: Selector, checked: Bool? = nil, tag: Int = 0) -> NSMenuItem {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.tag = tag
+            if let checked { entry.state = checked ? .on : .off }
+            return entry
+        }
+        let sizes = NSMenuItem(title: "Popover size", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        for size in PulseSize.allCases {
+            submenu.addItem(item(size.title, action: #selector(changeSize(_:)), checked: sizePreset == size, tag: size.rawValue))
+        }
+        sizes.submenu = submenu
+        menu.addItem(sizes)
+        menu.addItem(item("Remember last section", action: #selector(toggleRemember), checked: rememberSection))
+        menu.addItem(item("Experimental badge", action: #selector(toggleExperimental), checked: experimental))
+        menu.addItem(.separator())
+        menu.addItem(item("Quit LinkedInPulse", action: #selector(quit)))
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
+    }
+
+    @objc private func changeSize(_ sender: NSMenuItem) {
+        guard let size = PulseSize(rawValue: sender.tag) else { return }
+        defaults.set(size.rawValue, forKey: "popoverSize")
+        fitPopover()
+    }
+
+    @objc private func toggleRemember() {
+        defaults.set(!rememberSection, forKey: "rememberSection")
+        if rememberSection, let tab = PulseTab.forURL(web.url) {
+            defaults.set(tab.rawValue, forKey: "lastSection")
+        }
     }
 
     private func setState(_ next: BadgeState) {
@@ -262,7 +518,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         case .signedOut: label = "Sign in to LinkedIn"
         case .unknown: label = "Badge unavailable / unconfirmed"
         }
-        info.stringValue = label
+        updatePresentation()
         statusItem.button?.toolTip = "LinkedInPulse · " + label
         statusItem.button?.setAccessibilityLabel("LinkedInPulse, " + label)
     }
@@ -299,49 +555,55 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     private func load(_ url: URL) {
-        invalidateProbe()
         navigationFailed = false
+        failedURL = nil
+        requestedURL = url
+        invalidateProbe()
         web.load(URLRequest(url: url))
+        updatePresentation()
     }
 
     @objc private func togglePopover() {
         if popover.isShown { popover.performClose(nil); return }
         guard let anchor = statusItem.button else { return }
         NSApp.activate(ignoringOtherApps: true)
+        fitPopover()
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         // Only a user click may open the notification page. Preserve login flow.
-        if BadgeState.isFeed(web.url) && !web.isLoading { load(notifications) }
+        if BadgeState.isFeed(web.url) && !web.isLoading && !navigationFailed {
+            open(PulseTab.openingTab(remember: rememberSection, stored: defaults.object(forKey: "lastSection") as? Int))
+        }
     }
     func popoverDidClose(_ notification: Notification) {
         // Return to the non-reading feed after consulting notifications. Do not
         // leave login, messages, profiles or other user navigation automatically.
-        if BadgeState.trusted(web.url), web.url?.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "notifications" {
+        if !navigationFailed, BadgeState.trusted(web.url), web.url?.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "notifications" {
             load(feed)
         }
     }
-    @objc private func showNotifications() { load(notifications) }
-    @objc private func showMessages() { load(messages) }
-    @objc private func showNetwork() { load(network) }
-    @objc private func showFeed() { load(feed) }
     @objc private func refresh() {
-        invalidateProbe()
+        if let failedURL { load(failedURL); return }
+        guard let url = web.url else { load(requestedURL ?? feed); return }
         navigationFailed = false
-        if web.url == nil { load(feed) } else { web.reload() }
+        requestedURL = url
+        invalidateProbe()
+        web.reload()
+        updatePresentation()
     }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func openExternal() { NSWorkspace.shared.open(web.url ?? notifications) }
 
     @objc private func toggleExperimental() {
-        if probeToggle.state == .on {
+        if !experimental {
             let alert = NSAlert()
             alert.messageText = "Enable experimental badge detection?"
             alert.informativeText = "This checks only the visible notification indicator locally. LinkedIn restricts automated access and may treat even limited DOM inspection as prohibited. It may stop working when the website changes. No clicks, refreshes or content extraction are automated."
             alert.addButton(withTitle: "Enable")
             alert.addButton(withTitle: "Cancel")
-            if alert.runModal() != .alertFirstButtonReturn { probeToggle.state = .off; return }
+            if alert.runModal() != .alertFirstButtonReturn { return }
         }
-        defaults.set(probeToggle.state == .on, forKey: "experimentalBadge")
+        defaults.set(!experimental, forKey: "experimentalBadge")
         invalidateProbe()
         sample()
     }
@@ -350,27 +612,45 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         navigationFailed = false
         invalidateProbe()
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sample() }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled { return }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        requestedURL = nil
+        failedURL = nil
+        navigationFailed = false
+        if popover.isShown, let tab = PulseTab.forURL(web.url) {
+            defaults.set(tab.rawValue, forKey: "lastSection")
+        }
+        updatePresentation()
+        sample()
+    }
+
+    private func showNavigationFailure(_ error: Error? = nil) {
+        let errorURL = (error as NSError?)?.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        failedURL = [errorURL, requestedURL, web.url].compactMap { $0 }.first { BadgeState.trusted($0) }
+        requestedURL = nil
         navigationFailed = true
         invalidateProbe()
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        showNavigationFailure(error)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code == NSURLErrorCancelled { return }
-        navigationFailed = true
-        invalidateProbe()
+        showNavigationFailure(error)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        navigationFailed = true
-        invalidateProbe()
+        showNavigationFailure()
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if navigationAction.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
-        if BadgeState.trusted(url) { decisionHandler(.allow); return }
+        if BadgeState.trusted(url) {
+            if navigationAction.navigationType == .linkActivated { requestedURL = url }
+            decisionHandler(.allow)
+            return
+        }
         // External destinations open only in response to a user link click.
         if navigationAction.navigationType == .linkActivated, ["https", "http", "mailto"].contains(url.scheme ?? "") {
             NSWorkspace.shared.open(url)
@@ -389,6 +669,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         timer?.invalidate()
         titleObservation?.invalidate()
         urlObservation?.invalidate()
