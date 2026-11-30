@@ -2430,6 +2430,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
 
         }
 
+        PulseTelemetry.record("menumeter", metrics: ["cpu_percent": cpu?.total, "gpu_percent": gpuDevices.compactMap { $0.utilization }.max(), "ram_total_bytes": ramData?.total, "ram_used_bytes": ramData == nil ? nil : latestRAMStats?.used], interval: 15)
         let severity = latestHealth?.severity ?? 0
         status.button?.attributedTitle = MenuBarText.presentation(cpu: latestCPUData?.total,
             gpu: gpuDevices.compactMap { $0.utilization }.max(),
