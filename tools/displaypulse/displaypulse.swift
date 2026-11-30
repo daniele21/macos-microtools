@@ -255,6 +255,7 @@ private final class BrightnessController: NSViewController {
     private func refreshScreens() {
         let previous = screenPopup.selectedItem?.title
         screens = NSScreen.screens
+        PulseTelemetry.record("displaypulse-screens", metrics: ["screen_count": Double(screens.count)], interval: 0)
         screenPopup.removeAllItems()
         for (index, screen) in screens.enumerated() {
             screenPopup.addItem(withTitle: "\(index + 1). \(screen.localizedName)")
@@ -378,6 +379,7 @@ private final class BrightnessController: NSViewController {
         let percent = slider.integerValue
         valueLabel.stringValue = "\(percent)%"
         onPercentChange?(percent)
+        PulseTelemetry.record("displaypulse", metrics: ["requested_brightness_percent": Double(percent)], state: mode == 1 ? "software" : "hardware", interval: 0)
     }
 
     private func applySoftware() {
