@@ -726,8 +726,10 @@ private enum MenuBarGlyph {
                             fputs("Missing menu symbol: \(provider.rawValue)\n", stderr)
                             return false
                         }
-                        let rendered = image(provider: provider, labels: labels, density: density)
-                        if !rendered.isTemplate || rendered.size.width != canvasWidth(density) {
+                        let liveWidth = PulseMenuBar.width(attributed: [attributed(labels)])
+                        guard liveWidth <= width(density) else { return false }
+                        let rendered = PulseMenuBar.image(icon: symbol(provider), title: attributed(labels), width: liveWidth)
+                        if !rendered.isTemplate || rendered.size.width != liveWidth - 2 * PulseMenuBar.side {
                             return false
                         }
                     }
@@ -749,7 +751,7 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // StatusBar inserts new items to the left: create in reverse order.
         for provider in LLMProvider.allCases.reversed() {
-            // Fixed per mode to avoid moving adjacent menu extras on updates.
+            // Initial width; the shared renderer fits the live quota label.
             let item = PulseMenuBar.make(width: MenuBarGlyph.width(store.menuDensity))
             item.isVisible = store.isVisible(provider)
             guard let button = item.button else { continue }
