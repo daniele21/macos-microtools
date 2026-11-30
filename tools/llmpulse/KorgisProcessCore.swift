@@ -65,7 +65,7 @@ enum KorgisProcessCore {
     }
     static func sample() -> KorgisProcessSnapshot {
         let task = Process(); task.executableURL = URL(fileURLWithPath: "/bin/ps")
-        task.arguments = ["-axo", "pid=,ppid=,%cpu=,rss=,command="]
+        task.arguments = ["-ww", "-axo", "pid=,ppid=,%cpu=,rss=,command="]
         var environment = ProcessInfo.processInfo.environment; environment["LC_ALL"] = "C"; task.environment = environment
         let pipe = Pipe(); task.standardOutput = pipe; task.standardError = FileHandle.nullDevice
         do {
