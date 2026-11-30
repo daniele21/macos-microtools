@@ -15,7 +15,8 @@ precondition(specs.first { $0.id == "runnerpulse" }!.loginLabel != "com.daniele.
 for (id, name, label, symbol) in [
     ("linkedinpulse", "LinkedInPulse", "com.daniele.linkedinpulse", "person.crop.rectangle"),
     ("whatspulse", "WhatsPulse", "com.daniele.whatspulse", "bubble.left.and.bubble.right"),
-    ("thermalpulse", "ThermalPulse", "com.daniele.thermalpulse", "thermometer.medium")
+    ("thermalpulse", "ThermalPulse", "com.daniele.thermalpulse", "thermometer.medium"),
+    ("powerpulse", "PowerPulse", "com.daniele.powerpulse", "bolt")
 ] {
     guard let tool = specs.first(where: { $0.id == id }) else {
         fatalError("Missing social tool in main catalog: \(id)")

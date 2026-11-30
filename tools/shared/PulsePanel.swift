@@ -35,7 +35,7 @@ enum PulsePanel {
         ])
     }
     static func inset(_ child: NSView, padding: CGFloat) -> NSView {
-        let card = PulseSurface()
+        let card = PulseSurface(frame: .zero)
         card.addSubview(child); child.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             child.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: padding),
@@ -53,7 +53,6 @@ enum PulsePanel {
 }
 final class PulseSurface: NSView {
     override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; refresh() }
-    convenience init() { self.init(frame: .zero) }
     required init?(coder: NSCoder) { fatalError("init(coder:)") }
     private func refresh() {
         layer?.cornerRadius = 10

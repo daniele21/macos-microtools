@@ -486,3 +486,48 @@ status-thermalpulse-login:
 uninstall-thermalpulse: disable-thermalpulse-login
 	@pkill -x ThermalPulse 2>/dev/null || true
 	rm -rf "$(HOME)/.local/opt/ThermalPulse.app"
+
+# PowerPulse is independently installable via the standard PulseHub contract.
+.PHONY: build-powerpulse test-powerpulse install-powerpulse refresh-powerpulse uninstall-powerpulse enable-powerpulse-login disable-powerpulse-login status-powerpulse-login
+POWERPULSE_SOURCES = tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/powerpulse/PowerCore.swift tools/powerpulse/powerpulse.swift
+
+bin/powerpulse-combined.swift: $(POWERPULSE_SOURCES) | bin
+	cat $^ > $@
+
+bin/PowerPulse.app/Contents/MacOS/PowerPulse: bin/powerpulse-combined.swift tools/powerpulse/Info.plist
+	mkdir -p bin/PowerPulse.app/Contents/MacOS
+	$(SWIFTC) $(SWIFTFLAGS) -framework AppKit -framework IOKit $< -o $@
+	cp tools/powerpulse/Info.plist bin/PowerPulse.app/Contents/Info.plist
+	codesign --force --sign - bin/PowerPulse.app
+
+build-powerpulse: bin/PowerPulse.app/Contents/MacOS/PowerPulse
+
+test-powerpulse: build-powerpulse
+	$(SWIFTC) -D POWERPULSE_TEST -framework AppKit -framework IOKit bin/powerpulse-combined.swift -o bin/powerpulse-tests
+	./bin/powerpulse-tests
+	plutil -lint bin/PowerPulse.app/Contents/Info.plist
+	bash -n tools/powerpulse/login-item.sh
+
+install-powerpulse: build-powerpulse
+	mkdir -p "$(HOME)/.local/opt"
+	rm -rf "$(HOME)/.local/opt/PowerPulse.app"
+	ditto bin/PowerPulse.app "$(HOME)/.local/opt/PowerPulse.app"
+
+refresh-powerpulse:
+	$(MAKE) -B build-powerpulse
+	@pkill -x PowerPulse 2>/dev/null || true
+	$(MAKE) install-powerpulse
+	open -n "$(HOME)/.local/opt/PowerPulse.app"
+
+enable-powerpulse-login: install-powerpulse
+	bash tools/powerpulse/login-item.sh enable
+
+disable-powerpulse-login:
+	bash tools/powerpulse/login-item.sh disable
+
+status-powerpulse-login:
+	bash tools/powerpulse/login-item.sh status
+
+uninstall-powerpulse: disable-powerpulse-login
+	@pkill -x PowerPulse 2>/dev/null || true
+	rm -rf "$(HOME)/.local/opt/PowerPulse.app"

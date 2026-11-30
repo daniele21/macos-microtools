@@ -1,0 +1,5 @@
+{
+  "detail": "Live SMC power and local energy history",
+  "symbol": "bolt",
+  "loginLabel": "com.daniele.powerpulse"
+}
