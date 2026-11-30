@@ -242,6 +242,10 @@ for (symbol, labels, oldWidth) in menuCases {
         assert(glyph.isTemplate && glyph.size.width == width - 2 * PulseMenuBar.side)
     }
 }
+assert(PulseMenuBar.width(["9.5 W"]) < PulseMenuBar.width(["1000 W"]))
+assert(PulseMenuBar.width([""]) < PulseMenuBar.width(["4/4"]))
+let tightTitle = PulseMenuBar.text("9.5 W")
+assert(PulseMenuBar.nativeWidth([tightTitle]) == ceil(tightTitle.size().width) + 2 * PulseMenuBar.side)
 let probe = PowerDashboard(directory: tmp)
 probe.update(PowerPresentation(reading: sampleB, today: reopened.aggregate(day: reopened.dayKey(start), source: .board), recent: reopened.recent(now: sampleB.time, seconds: 3600, source: .board), history: "2026-01-01   0.05 Wh", error: nil))
 assert(abs(probe.view.fittingSize.width - 390) < 1)
