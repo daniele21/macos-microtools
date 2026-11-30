@@ -362,14 +362,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
     private let controller = WhatsPulseViewController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item = NSStatusBar.system.statusItem(withLength: 56)
+        item = PulseMenuBar.make()
         if let button = item.button {
-            let image = NSImage(systemSymbolName: "message", accessibilityDescription: "WhatsPulse")
-            image?.isTemplate = true
-            button.image = image
-            button.imagePosition = .imageLeft
-            button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-            button.title = "–"
+            PulseMenuBar.apply(item, symbol: "message", label: "–")
             button.toolTip = "WhatsPulse — WhatsApp Web"
             button.target = self
             button.action = #selector(toggle)
@@ -378,8 +373,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
         popover.animates = false
         UNUserNotificationCenter.current().delegate = self
         controller.onUnread = { [weak self] count in
-            guard let button = self?.item.button else { return }
-            button.title = UnreadSignal.badge(count)
+            guard let self = self, let button = self.item.button else { return }
+            PulseMenuBar.apply(self.item, symbol: "message", label: UnreadSignal.badge(count))
             button.toolTip = count.map { "WhatsPulse — unread indicator: \($0)" } ?? "WhatsPulse — unread status unavailable"
             button.setAccessibilityLabel(button.toolTip ?? "WhatsPulse")
         }

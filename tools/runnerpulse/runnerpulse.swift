@@ -1748,8 +1748,7 @@ private struct RunnerPulseDiagnosticsView: View {
 }
 
 final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
-    // Stable footprint prevents other menu bar items from shifting on every update.
-    private let item = NSStatusBar.system.statusItem(withLength: 70)
+    private let item = PulseMenuBar.make()
     private let popover = NSPopover()
     private let state = RunnerPulseState()
     private var subscriptions = Set<AnyCancellable>()
@@ -1757,8 +1756,7 @@ final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: "RunnerPulse")
-            button.imagePosition = .imageLeading
+            PulseMenuBar.apply(item, symbol: "server.rack", label: "—/4")
             button.target = self
             button.action = #selector(togglePopover)
             button.toolTip = "RunnerPulse · GitHub self-hosted runners"
@@ -1785,23 +1783,25 @@ final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
             let live = state.localSnapshots.filter { $0.isFresh() }
             let active = live.filter { $0.isRunning }.count
             let counts = RunnerPulseLocalPolicy.overview(live)
-            button.title = " \(counts.running)/4"
+            PulseMenuBar.apply(item, symbol: "server.rack", label: "\(counts.running)/4")
             button.contentTintColor = counts.other > 0 ? .systemOrange : nil
             button.toolTip = "RunnerPulse locale · \(counts.running) attivi, \(counts.idle) disponibili, \(counts.other) da verificare"
         } else if !state.configured {
-            button.title = " —/4"
+            PulseMenuBar.apply(item, symbol: "server.rack", label: "—/4")
             button.contentTintColor = .systemOrange
             button.toolTip = state.hasStaleLocalTelemetry
                 ? "RunnerPulse · telemetria locale scaduta (observer da verificare)"
                 : "RunnerPulse · monitor locale non disponibile"
         } else {
-            button.title = snapshot.running.isEmpty ? "" : " \(snapshot.running.count)"
+            let label = snapshot.running.isEmpty ? "" : (snapshot.running.count > 99 ? "99+" : String(snapshot.running.count))
+            PulseMenuBar.apply(item, symbol: "server.rack", label: label)
             button.contentTintColor = state.hasStaleLocalTelemetry ||
                 snapshot.offlineCount > 0 || !snapshot.errors.isEmpty ? .systemOrange : nil
             button.toolTip = state.hasStaleLocalTelemetry
                 ? "RunnerPulse · telemetria locale scaduta, vista GitHub di fallback"
                 : "RunnerPulse GitHub · \(snapshot.running.count) job in esecuzione, \(snapshot.queued.count) in coda"
         }
+        button.setAccessibilityLabel(button.toolTip)
     }
 
     @objc private func togglePopover() {

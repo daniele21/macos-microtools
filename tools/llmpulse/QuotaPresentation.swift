@@ -3,16 +3,9 @@ import Foundation
 // Pure presentation policy shared by macOS UI and Linux/macOS unit tests.
 // A menu-bar number represents a real 5-hour quota, never a weekly fallback.
 // Persisted user preference, independent from the displayed quota semantics.
-// Width is fixed per density, never driven by changing percentage strings.
+// Native menu width is measured centrally from the labels for each density.
 enum QuotaMenuDensity: String, CaseIterable {
     case compact, minimal
-
-    var width: Double {
-        switch self {
-        case .compact: return 60
-        case .minimal: return 40
-        }
-    }
 }
 
 struct QuotaMenuLabels: Equatable {

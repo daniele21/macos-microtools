@@ -1192,7 +1192,7 @@ private enum PortPulseStatusIcon {
 }
 
 final class PortPulseApp: NSObject, NSApplicationDelegate {
-    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let statusItem = PulseMenuBar.make()
     private let popover = NSPopover()
     private let controller = PortPulseViewController()
     private let queue = DispatchQueue(label: "com.daniele.portpulse.scan", qos: .utility)
@@ -1202,13 +1202,6 @@ final class PortPulseApp: NSObject, NSApplicationDelegate {
     private var listeners: [PortListener] = []
     private var diff = PortPulseDiff()
     private var iconState: PortPulseStatusIcon.State = .normal
-
-    // Only replace the image when its semantic state actually changes.
-    private func setIconState(_ state: PortPulseStatusIcon.State) {
-        guard state != iconState else { return }
-        iconState = state
-        statusItem.button?.image = PortPulseStatusIcon.image(for: state)
-    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         popover.behavior = .transient
@@ -1229,11 +1222,7 @@ final class PortPulseApp: NSObject, NSApplicationDelegate {
             }
         }
         if let button = statusItem.button {
-            button.image = PortPulseStatusIcon.image(for: .normal)
-            // Do not tint the entire button; the 41-style count should always
-            // adopt the menu bar's native readable foreground.
-            button.contentTintColor = nil
-            button.title = " …"
+            PulseMenuBar.applyMixed(statusItem, icon: PortPulseStatusIcon.image(for: .normal), label: "…")
             button.target = self
             button.action = #selector(toggle)
             button.toolTip = "PortPulse: TCP in ascolto"
@@ -1267,15 +1256,17 @@ final class PortPulseApp: NSObject, NSApplicationDelegate {
                     self.listeners = found
                     let added = self.diff.newNetworkListeners(found)
                     self.controller.render(found, newExposures: added, error: nil)
-                    self.statusItem.button?.title = " \(PortPulseSummary(found).total)"
-                    self.setIconState(found.contains(where: { $0.scope == .network })
-                        ? .network : .normal)
+                    let count = PortPulseSummary(found).total
+                    self.iconState = found.contains(where: { $0.scope == .network }) ? .network : .normal
+                    PulseMenuBar.applyMixed(self.statusItem, icon: PortPulseStatusIcon.image(for: self.iconState), label: count > 999 ? "999+" : String(count))
+                    self.statusItem.button?.setAccessibilityLabel("PortPulse · \(count) porte TCP")
                     self.statusItem.button?.toolTip =
                         "PortPulse · \(PortPulseSummary(found).total) porte TCP · \(PortPulseSummary(found).network) rete"
                 case .failure(let error):
                     self.controller.render(self.listeners, newExposures: [], error: error.localizedDescription)
-                    self.statusItem.button?.title = " !"
-                    self.setIconState(.error)
+                    self.iconState = .error
+                    PulseMenuBar.applyMixed(self.statusItem, icon: PortPulseStatusIcon.image(for: self.iconState), label: "!")
+                    self.statusItem.button?.setAccessibilityLabel("PortPulse · errore")
                     self.statusItem.button?.toolTip = "PortPulse: \(error.localizedDescription)"
                 }
             }
