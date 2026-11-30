@@ -173,9 +173,58 @@ struct PulseAppearanceView: View {
                     Text(mode.title).tag(mode)
                 }
             }
+            if let metric = PulseAppearanceMetric.forItem(item.id) {
+                Divider()
+                dynamicEditor(item, metric: metric)
+            }
             Text("Native values, notification badges and click actions remain managed by each tool.")
                 .font(.caption2).foregroundColor(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func changeRule<T>(_ item: PulseAppearanceItem, _ metric: PulseAppearanceMetric,
+                               _ key: WritableKeyPath<PulseAppearanceRule, T>, _ value: T) {
+        var rule = config.style(item.id).rule ?? metric.defaultRule
+        rule[keyPath: key] = value
+        change(item, \.rule, rule)
+    }
+
+    private func dynamicEditor(_ item: PulseAppearanceItem, metric: PulseAppearanceMetric) -> some View {
+        let rule = config.style(item.id).rule
+        return VStack(alignment: .leading, spacing: 8) {
+            Toggle("Dynamic colors", isOn: Binding(get: { rule != nil }, set: {
+                change(item, \.rule, $0 ? metric.defaultRule : nil)
+            })).toggleStyle(.switch)
+            Text(metric.title + " · " + metric.unit).font(.caption).foregroundColor(.secondary)
+            if let rule {
+                Picker("Apply to", selection: Binding(get: { rule.target }, set: {
+                    changeRule(item, metric, \.target, $0)
+                })) {
+                    ForEach(PulseAppearanceRuleTarget.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                Stepper("Medium from \(Int(rule.first)) \(metric.unit)", value: Binding(
+                    get: { rule.first }, set: { changeRule(item, metric, \.first, $0) }
+                ), in: 0...max(0, rule.second - 1), step: 1)
+                Stepper("High from \(Int(rule.second)) \(metric.unit)", value: Binding(
+                    get: { rule.second }, set: { changeRule(item, metric, \.second, $0) }
+                ), in: min(metric.max, rule.first + 1)...metric.max, step: 1)
+                HStack {
+                    ruleColor("Low", item, metric, rule, \.lowColor)
+                    ruleColor("Medium", item, metric, rule, \.mediumColor)
+                    ruleColor("High", item, metric, rule, \.highColor)
+                }
+                Text("Thresholds are user-defined visual cues, not hardware safety limits. Missing samples fall back to the fixed style.")
+                    .font(.caption2).foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private func ruleColor(_ label: String, _ item: PulseAppearanceItem, _ metric: PulseAppearanceMetric,
+                           _ rule: PulseAppearanceRule, _ key: WritableKeyPath<PulseAppearanceRule, String>) -> some View {
+        ColorPicker(label, selection: Binding(
+            get: { color(rule[keyPath: key], fallback: .gray) },
+            set: { if let value = hex($0) { changeRule(item, metric, key, value) } }
+        ), supportsOpacity: false)
     }
 
     private func color(_ hex: String?, fallback: Color) -> Color {
@@ -211,13 +260,14 @@ struct PulseAppearanceView: View {
     }
 
     private func preview(_ item: PulseAppearanceItem) -> some View {
-        let style = config.style(item.id)
+        let style = config.style(item.id).resolved(metric: PulseAppearanceMetric.forItem(item.id)?.sample)
         let background = color(style.backgroundColor ?? item.accent, fallback: .blue)
-        let rgb = PulseAppearanceStyle.rgb(style.backgroundColor ?? item.accent)
         let auto: Color = {
-            guard style.background == .solid, let (r, g, b) = rgb else { return previewDark ? .white : .black }
-            func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) > 0.179 ? .black : .white
+            guard style.background == .solid,
+                  let darkText = PulseAppearanceStyle.contrastIsDark(style.backgroundColor ?? item.accent) else {
+                return previewDark ? .white : .black
+            }
+            return darkText ? .black : .white
         }()
         let showIcon = style.mode == .icon || style.mode == .both ||
             (style.mode == .value && item.sample.isEmpty) ||

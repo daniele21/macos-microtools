@@ -957,9 +957,9 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             let labels = QuotaPresentation.menuLabels(
                 fiveHour: window, weekly: weekly,
                 showRemaining: store.showRemaining, density: store.menuDensity)
-            let renderKey = store.menuDensity.rawValue + ":" + labels.text
+            let renderKey = store.menuDensity.rawValue + ":" + labels.text + ":" + String(describing: window?.usedPercent)
             if renderedKeys[provider] != renderKey {
-                PulseMenuBar.apply(item, icon: MenuBarGlyph.symbol(provider), title: MenuBarGlyph.attributed(labels))
+                PulseMenuBar.apply(item, icon: MenuBarGlyph.symbol(provider), title: MenuBarGlyph.attributed(labels), metric: window?.usedPercent)
                 renderedKeys[provider] = renderKey
             }
             button.toolTip = QuotaPresentation.menuTooltip(

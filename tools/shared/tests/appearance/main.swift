@@ -16,6 +16,14 @@ style.backgroundColor = "123456"
 style.background = .solid
 style.shape = .pill
 style.mode = .both
+style.rule = .init(first: 10, second: 25, target: .background)
+precondition(style.resolved(metric: 9).backgroundColor == "34D399")
+precondition(style.resolved(metric: 10).backgroundColor == "FACC15")
+precondition(style.resolved(metric: 25).backgroundColor == "F87171")
+precondition(style.resolved(metric: nil).backgroundColor == "123456")
+precondition(style.resolved(metric: .nan).backgroundColor == "123456")
+precondition(PulseAppearanceStyle.contrastIsDark("FFFFFF") == true)
+precondition(PulseAppearanceStyle.contrastIsDark("000000") == false)
 config.overrides["powerpulse"] = style
 config.overrides["llmpulse.codex"] = .init(mode: .icon)
 try PulseAppearanceStore.save(config, to: file)

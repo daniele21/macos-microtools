@@ -109,11 +109,11 @@ enum PulseMenuBar {
         button.alignment = .center
         button.image = image
     }
-    static func apply(_ item: NSStatusItem, symbol: String, label: String) {
-        apply(item, icon: self.symbol(symbol), title: text(label))
+    static func apply(_ item: NSStatusItem, symbol: String, label: String, metric: Double? = nil) {
+        apply(item, icon: self.symbol(symbol), title: text(label), metric: metric)
     }
-    static func apply(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString) {
-        submit(item, content: .init(icon: icon, title: title, native: .template))
+    static func apply(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString, metric: Double? = nil) {
+        submit(item, content: .init(icon: icon, title: title, native: .template, metric: metric))
     }
     private static func applyTemplate(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString) {
         let w = icon == nil ? nativeWidth([title]) : width(attributed: [title])
@@ -143,8 +143,8 @@ enum PulseMenuBar {
             badge.topAnchor.constraint(equalTo: button.topAnchor, constant: side)
         ])
     }
-    static func applyNativeTitle(_ item: NSStatusItem, _ title: NSAttributedString) {
-        submit(item, content: .init(icon: nil, title: title, native: .colored))
+    static func applyNativeTitle(_ item: NSStatusItem, _ title: NSAttributedString, metric: Double? = nil) {
+        submit(item, content: .init(icon: nil, title: title, native: .colored, metric: metric))
     }
     static func applyMixed(_ item: NSStatusItem, icon: NSImage?, label: String) {
         if icon?.isTemplate == true {
@@ -184,6 +184,7 @@ enum PulseMenuBar {
         let title: NSAttributedString
         let native: Native
         var preserveSymbol = false
+        var metric: Double? = nil
     }
 
     private static func submit(_ item: NSStatusItem, content: Content) {
@@ -192,7 +193,8 @@ enum PulseMenuBar {
         }
     }
 
-    fileprivate static func render(_ item: NSStatusItem, content: Content, id: String?, style: PulseAppearanceStyle) {
+    fileprivate static func render(_ item: NSStatusItem, content: Content, id: String?, style configured: PulseAppearanceStyle) {
+        let style = configured.resolved(metric: content.metric).visualStyle
         if style == .init() {
             switch content.native {
             case .template: applyTemplate(item, icon: content.icon, title: content.title)
@@ -219,7 +221,7 @@ enum PulseMenuBar {
             if icon == nil { icon = symbol(descriptor?.symbol ?? "app") }
         }
         applyColored(item, icon: icon, title: title, style: style,
-                     tintOriginal: content.native == .template || icon?.isTemplate == true,
+                     tintOriginal: content.native == .template,
                      accent: descriptor?.accent)
     }
 
@@ -253,10 +255,9 @@ private final class PulseMenuContentView: NSView {
             let radius = style.shape == .pill ? rect.height / 2 : 4
             background.withAlphaComponent(style.background == .tint ? 0.22 : 1).setFill()
             NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            if style.background == .solid, let rgb = background.usingColorSpace(.sRGB) {
-                func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-                let luminance = 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
-                foreground = luminance > 0.179 ? .black : .white
+            if style.background == .solid,
+               let darkText = PulseAppearanceStyle.contrastIsDark(style.backgroundColor ?? accent) {
+                foreground = darkText ? .black : .white
             }
         }
         let custom = style != .init()

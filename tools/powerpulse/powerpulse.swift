@@ -288,7 +288,7 @@ final class PowerPulse: NSObject {
                 guard let self = self else { return }
                 self.inFlight = false; self.dashboard.update(p)
                 let label = PowerPulse.menuLabel(p.reading.watts)
-                PulseMenuBar.apply(self.item, symbol: "bolt", label: label)
+                PulseMenuBar.apply(self.item, symbol: "bolt", label: label, metric: p.reading.watts)
                 let exact = p.reading.watts.map { String(format: "%.1f W", $0) } ?? "— W"
                 self.item.button?.toolTip = exact + " · " + (p.reading.source?.description ?? "Sensore non disponibile")
                 self.item.button?.setAccessibilityLabel("PowerPulse · " + exact)

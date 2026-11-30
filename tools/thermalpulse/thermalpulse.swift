@@ -181,7 +181,8 @@ final class ThermalPulse: NSObject {
                 self.inFlight = false
                 self.dashboard.update(sample)
                 let label = ThermalSnapshot.temperature([sample.cpu, sample.gpu].compactMap { $0 }.max()).replacingOccurrences(of: " °C", with: "°C")
-                PulseMenuBar.apply(self.item, symbol: "thermometer.medium", label: label)
+                PulseMenuBar.apply(self.item, symbol: "thermometer.medium", label: label,
+                                   metric: [sample.cpu, sample.gpu].compactMap { $0 }.max())
                 self.item.button?.setAccessibilityLabel("ThermalPulse · " + label)
                 self.item.button?.toolTip = "ThermalPulse · massimo CPU/GPU rilevato"
                 if self.popover.isShown { self.popover.contentSize = self.dashboard.view.fittingSize }

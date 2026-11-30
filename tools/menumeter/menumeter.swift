@@ -2313,7 +2313,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         PulseMenuBar.applyNativeTitle(status, MenuBarText.presentation(cpu: latestCPUData?.total,
             gpu: gpuDevices.compactMap { $0.utilization }.max(),
             ram: latestRAMStats.map { $0.total > 0 ? 100 * $0.used / $0.total : 0 },
-            severity: severity, mode: MenuBarText.mode))
+            severity: severity, mode: MenuBarText.mode), metric: latestCPUData?.total)
         status.button?.setAccessibilityLabel(MenuBarText.make(cpu: latestCPUData?.total, gpu: gpuDevices.compactMap { $0.utilization }.max(), ram: latestRAMStats.map { $0.total > 0 ? 100 * $0.used / $0.total : 0 }, severity: severity))
 
         if popover.isShown {

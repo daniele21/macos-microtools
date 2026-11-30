@@ -31,6 +31,54 @@ enum PulseAppearanceShape: String, Codable, CaseIterable {
     case rounded, pill
 }
 
+enum PulseAppearanceRuleTarget: String, Codable, CaseIterable {
+    case icon, text, both, background
+    var title: String {
+        switch self {
+        case .icon: return "Icon"
+        case .text: return "Text"
+        case .both: return "Icon + text"
+        case .background: return "Background"
+        }
+    }
+}
+
+struct PulseAppearanceRule: Codable, Equatable {
+    var first: Double
+    var second: Double
+    var target: PulseAppearanceRuleTarget = .both
+    var lowColor = "34D399"
+    var mediumColor = "FACC15"
+    var highColor = "F87171"
+
+    func color(for metric: Double?) -> String? {
+        guard let metric, metric.isFinite, first.isFinite, second.isFinite, first < second else { return nil }
+        let color = metric < first ? lowColor : metric < second ? mediumColor : highColor
+        return PulseAppearanceStyle.rgb(color) == nil ? nil : color
+    }
+}
+
+struct PulseAppearanceMetric {
+    let title: String
+    let unit: String
+    let max: Double
+    let sample: Double
+    let first: Double
+    let second: Double
+    var defaultRule: PulseAppearanceRule { .init(first: first, second: second) }
+    static func forItem(_ id: String) -> Self? {
+        switch id {
+        case "powerpulse": return .init(title: "Internal power", unit: "W", max: 1000, sample: 12, first: 10, second: 25)
+        case "thermalpulse": return .init(title: "Highest CPU/GPU temperature", unit: "°C", max: 150, sample: 48, first: 65, second: 85)
+        case "menumeter": return .init(title: "CPU utilization", unit: "%", max: 100, sample: 24, first: 50, second: 80)
+        case "llmpulse.codex", "llmpulse.claude", "llmpulse.antigravity":
+            return .init(title: "5-hour quota consumed", unit: "%", max: 100, sample: 82, first: 60, second: 85)
+        case "runnerpulse": return .init(title: "Running jobs", unit: "jobs", max: 100, sample: 2, first: 2, second: 4)
+        default: return nil
+        }
+    }
+}
+
 struct PulseAppearanceStyle: Codable, Equatable {
     var symbol: String? = nil
     var iconColor: String? = nil
@@ -39,6 +87,33 @@ struct PulseAppearanceStyle: Codable, Equatable {
     var background: PulseAppearanceBackground = .none
     var shape: PulseAppearanceShape = .rounded
     var mode: PulseAppearanceMode = .native
+    var rule: PulseAppearanceRule? = nil
+
+    func resolved(metric: Double?) -> Self {
+        guard let rule, let color = rule.color(for: metric) else { return self }
+        var result = self
+        switch rule.target {
+        case .icon: result.iconColor = color
+        case .text: result.textColor = color
+        case .both: result.iconColor = color; result.textColor = color
+        case .background:
+            result.backgroundColor = color
+            if result.background == .none { result.background = .tint }
+        }
+        return result
+    }
+
+    var visualStyle: Self {
+        var result = self
+        result.rule = nil
+        return result
+    }
+
+    static func contrastIsDark(_ hex: String?) -> Bool? {
+        guard let (r, g, b) = rgb(hex) else { return nil }
+        func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) > 0.179
+    }
 
     static func rgb(_ hex: String?) -> (Double, Double, Double)? {
         guard let hex = hex, hex.count == 6, hex.utf8.allSatisfy({
