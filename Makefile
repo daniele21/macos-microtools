@@ -93,9 +93,9 @@ clean:
 	rm -rf bin
 
 # RunnerPulse: native AppKit + SwiftUI menu bar utility.
-bin/RunnerPulse.app/Contents/MacOS/RunnerPulse: tools/runnerpulse/runnerpulse.swift tools/runnerpulse/Info.plist | bin
+bin/RunnerPulse.app/Contents/MacOS/RunnerPulse: tools/shared/PulseUI.swift tools/runnerpulse/runnerpulse.swift tools/runnerpulse/Info.plist | bin
 	mkdir -p bin/RunnerPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Security tools/runnerpulse/runnerpulse.swift -o bin/RunnerPulse.app/Contents/MacOS/RunnerPulse
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Security tools/shared/PulseUI.swift tools/runnerpulse/runnerpulse.swift -o bin/RunnerPulse.app/Contents/MacOS/RunnerPulse
 	cp tools/runnerpulse/Info.plist bin/RunnerPulse.app/Contents/Info.plist
 	-codesign --force --sign - bin/RunnerPulse.app
 
@@ -399,9 +399,9 @@ uninstall: uninstall-linkedinpulse
 # WhatsPulse: experimental opt-in native WhatsApp Web wrapper.
 .PHONY: build-whatspulse install-whatspulse refresh-whatspulse test-whatspulse uninstall-whatspulse
 WHATSPULSE_TARGET = $(shell uname -m)-apple-macosx13.0
-bin/WhatsPulse.app/Contents/MacOS/WhatsPulse: tools/whatspulse/whatspulse.swift tools/whatspulse/Info.plist | bin
+bin/WhatsPulse.app/Contents/MacOS/WhatsPulse: tools/shared/PulseUI.swift tools/whatspulse/whatspulse.swift tools/whatspulse/Info.plist | bin
 	mkdir -p bin/WhatsPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(WHATSPULSE_TARGET) -framework AppKit -framework WebKit -framework UserNotifications tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(WHATSPULSE_TARGET) -framework AppKit -framework WebKit -framework UserNotifications tools/shared/PulseUI.swift tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
 	cp tools/whatspulse/Info.plist bin/WhatsPulse.app/Contents/Info.plist
 	codesign --force --sign - bin/WhatsPulse.app
 
