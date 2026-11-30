@@ -38,7 +38,9 @@ private enum MenuBarText {
     static func width(for mode: Int) -> CGFloat {
         if mode == 2 { return fixedWidth }
         let cases = [presentation(cpu: 100, gpu: 100, ram: 100, severity: 2, mode: mode),
-                     presentation(cpu: nil, gpu: nil, ram: nil, severity: 1, mode: mode)]
+                     presentation(cpu: nil, gpu: nil, ram: nil, severity: 1, mode: mode),
+                     presentation(cpu: 50, gpu: 50, ram: 50, severity: 1, mode: mode),
+                     presentation(cpu: 0, gpu: 0, ram: 0, severity: 0, mode: mode)]
         return ceil((cases.map { $0.size().width }.max() ?? 0) + 18)
     }
     static func presentation(cpu: Double?, gpu: Double?, ram: Double?, severity: Int, mode: Int) -> NSAttributedString {
@@ -63,7 +65,7 @@ private enum MenuBarText {
                 } else {
                     output.append(NSAttributedString(string: ["C", "G", "M"][index], attributes: [.font: font, .foregroundColor: color]))
                 }
-                output.append(NSAttributedString(string: percent(item.1), attributes: [.font: font, .foregroundColor: .labelColor]))
+                output.append(NSAttributedString(string: percent(item.1), attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
             }
         }
         output.append(NSAttributedString(string: severity == 2 ? " ■" : severity == 1 ? " ▲" : "  ",
@@ -1030,7 +1032,6 @@ final class OverviewMetricCard: NSView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let valueLabel = NSTextField(labelWithString: "—")
     private let detailLabel = NSTextField(labelWithString: "")
-    private let bar = ProgressTrackView(height: 5)
     private let trend = SparklineView()
     private let accent: NSColor
     var onSelect: (() -> Void)?
@@ -1065,12 +1066,8 @@ final class OverviewMetricCard: NSView {
         detailLabel.font = .systemFont(ofSize: 10.5)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         detailLabel.toolTip = "Apri i dettagli della risorsa"
-
-        bar.fillColor = color
-        bar.fraction = 0
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.heightAnchor.constraint(equalToConstant: 5).isActive = true
 
         trend.strokeColor = color
         trend.fillColor = color.withAlphaComponent(0.10)
@@ -1109,8 +1106,8 @@ final class OverviewMetricCard: NSView {
         let valid = value.map { $0.isFinite && $0 >= 0 } ?? false
         valueLabel.stringValue = valid ? String(format: "%.0f%%", min(100, value!)) : "—"
         valueLabel.textColor = valid ? (color ?? accent) : .secondaryLabelColor
-        bar.fillColor = color ?? accent
-        bar.fraction = valid ? min(1, max(0, fraction)) : 0
+        trend.strokeColor = color ?? accent
+        trend.fillColor = (color ?? accent).withAlphaComponent(0.10)
         detailLabel.stringValue = subtitle
     }
 
@@ -1324,16 +1321,13 @@ final class DashboardViewController: NSViewController {
     let overviewHealthLabel = NSTextField(labelWithString: "Rilevamento memoria…")
     let overviewSwapLabel = NSTextField(labelWithString: "Swap —")
     private let overviewScrollView = NSScrollView()
-    private let detailScrollView = NSScrollView()
+    private let detailScrollViews = (0..<4).map { _ in NSScrollView() }
     private let backButton = NSButton(title: "‹ Panoramica", target: nil, action: nil)
-    private var detailPages: [NSView] = []
     private let pageTitle = NSTextField(labelWithString: "Monitoraggio live")
     private(set) var selectedDetail: Int?
 
     // Footer
     let thermalLabel = NSTextField(labelWithString: "")
-    let copyDiagButton = NSButton(title: "Copia diagnostica", target: nil, action: nil)
-    let showProcessesButton = NSButton(title: "Processi ↓", target: nil, action: nil)
 
     var onQuit: (() -> Void)?
     var onToggleCores: (() -> Void)?
@@ -1382,6 +1376,7 @@ final class DashboardViewController: NSViewController {
         overviewSwapLabel.textColor = .secondaryLabelColor
         overviewSwapLabel.alignment = .right
         overviewSwapLabel.setContentHuggingPriority(.required, for: .horizontal)
+        overviewHealthLabel.lineBreakMode = .byTruncatingTail
         let healthRow = NSStackView(views: [overviewHealthLabel, overviewSwapLabel])
         healthRow.orientation = .horizontal
         healthRow.distribution = .fill
@@ -1389,7 +1384,6 @@ final class DashboardViewController: NSViewController {
         healthRow.edgeInsets = NSEdgeInsets(top: 6, left: 2, bottom: 6, right: 2)
 
         thermalLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        thermalLabel.isHidden = true
         let overviewSeparator = NSBox()
         overviewSeparator.boxType = .separator
         let overviewContent = NSStackView(views: [cards, healthRow, thermalLabel, overviewSeparator, overviewProcesses])
@@ -1398,7 +1392,7 @@ final class DashboardViewController: NSViewController {
         overviewContent.spacing = 12
         // A vertical NSStackView's alignment alone does not guarantee that
         // horizontal groups fill its width. Anchor every full-width section.
-        for section in [cards, healthRow, thermalLabel, overviewProcesses] {
+        for section in [cards, healthRow, overviewProcesses] {
             section.leadingAnchor.constraint(equalTo: overviewContent.leadingAnchor).isActive = true
             section.trailingAnchor.constraint(equalTo: overviewContent.trailingAnchor).isActive = true
         }
@@ -1408,17 +1402,12 @@ final class DashboardViewController: NSViewController {
         overviewGPU.widthAnchor.constraint(equalTo: overviewRAM.widthAnchor).isActive = true
 
         configureScrollView(overviewScrollView, content: overviewContent)
-        detailPages = [buildCPUColumn(), buildGPUColumn(), buildRAMColumn(), topProcesses]
-        let detailsContent = NSStackView(views: detailPages)
-        detailsContent.orientation = .vertical
-        detailsContent.alignment = .width
-        detailsContent.spacing = 8
-        for section in detailPages {
-            section.leadingAnchor.constraint(equalTo: detailsContent.leadingAnchor).isActive = true
-            section.trailingAnchor.constraint(equalTo: detailsContent.trailingAnchor).isActive = true
+        thermalLabel.isHidden = true
+        let detailPages = [buildCPUColumn(), buildGPUColumn(), buildRAMColumn(), topProcesses]
+        for (index, page) in detailPages.enumerated() {
+            configureScrollView(detailScrollViews[index], content: page)
+            detailScrollViews[index].isHidden = true
         }
-        configureScrollView(detailScrollView, content: detailsContent)
-        detailScrollView.isHidden = true
         overviewCPU.onSelect = { [weak self] in self?.showDetail(0) }
         overviewGPU.onSelect = { [weak self] in self?.showDetail(1) }
         overviewRAM.onSelect = { [weak self] in self?.showDetail(2) }
@@ -1428,7 +1417,7 @@ final class DashboardViewController: NSViewController {
         separator.boxType = .separator
         let footerStack = buildFooter()
 
-        for child in [toolbar, overviewScrollView, detailScrollView, separator, footerStack] {
+        for child in ([toolbar, overviewScrollView] as [NSView]) + detailScrollViews.map({ $0 as NSView }) + [separator, footerStack] {
             root.addSubview(child)
             child.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -1445,11 +1434,6 @@ final class DashboardViewController: NSViewController {
             overviewScrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
             overviewScrollView.heightAnchor.constraint(equalToConstant: 360),
 
-            detailScrollView.topAnchor.constraint(equalTo: overviewScrollView.topAnchor),
-            detailScrollView.leadingAnchor.constraint(equalTo: overviewScrollView.leadingAnchor),
-            detailScrollView.trailingAnchor.constraint(equalTo: overviewScrollView.trailingAnchor),
-            detailScrollView.bottomAnchor.constraint(equalTo: overviewScrollView.bottomAnchor),
-
             separator.topAnchor.constraint(equalTo: overviewScrollView.bottomAnchor, constant: 9),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
             separator.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
@@ -1460,6 +1444,14 @@ final class DashboardViewController: NSViewController {
             footerStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12)
         ])
 
+        for scroll in detailScrollViews {
+            NSLayoutConstraint.activate([
+                scroll.topAnchor.constraint(equalTo: overviewScrollView.topAnchor),
+                scroll.leadingAnchor.constraint(equalTo: overviewScrollView.leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: overviewScrollView.trailingAnchor),
+                scroll.bottomAnchor.constraint(equalTo: overviewScrollView.bottomAnchor)
+            ])
+        }
         self.view = root
     }
 
@@ -1492,23 +1484,22 @@ final class DashboardViewController: NSViewController {
         selectedDetail = nil
         pageTitle.stringValue = "Monitoraggio live"
         overviewScrollView.isHidden = false
-        detailScrollView.isHidden = true
+        for scroll in detailScrollViews { scroll.isHidden = true }
         backButton.isHidden = true
     }
 
     func showDetail(_ index: Int) {
-        guard detailPages.indices.contains(index) else { return }
+        guard detailScrollViews.indices.contains(index) else { return }
         selectedDetail = index
         pageTitle.stringValue = ["CPU", "GPU", "Memoria", "Processi"][index]
-        for (i, section) in detailPages.enumerated() { section.isHidden = i != index }
+        for (i, scroll) in detailScrollViews.enumerated() { scroll.isHidden = i != index }
         overviewScrollView.isHidden = true
-        detailScrollView.isHidden = false
         backButton.isHidden = false
-        detailScrollView.layoutSubtreeIfNeeded()
-        if let document = detailScrollView.documentView {
-            _ = detailPages[index].scrollToVisible(detailPages[index].bounds)
-            detailScrollView.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? 0 : max(0, document.bounds.height - detailScrollView.contentView.bounds.height)))
-            detailScrollView.reflectScrolledClipView(detailScrollView.contentView)
+        let scroll = detailScrollViews[index]
+        scroll.layoutSubtreeIfNeeded()
+        if let document = scroll.documentView {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? 0 : max(0, document.bounds.height - scroll.contentView.bounds.height)))
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
     }
 
@@ -1787,20 +1778,8 @@ final class DashboardViewController: NSViewController {
         onToggleCores?()
     }
 
-    @objc private func loginCheckboxChanged(_ sender: NSButton) {
-        LaunchAgentManager.setEnabled(sender.state == .on)
-    }
-
-    @objc private func showProcessesClicked() {
-        showDetail(3)
-    }
-
     @objc private func copyDiagClicked() {
         onCopyDiagnostics?()
-        copyDiagButton.title = "✓ Copiato!"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.copyDiagButton.title = "Copia diagnostica"
-        }
     }
 
     @objc private func quitClicked() {
@@ -1852,11 +1831,12 @@ final class DashboardViewController: NSViewController {
     func updateGPU(devices: [GPUDeviceSample], history: [Double]) {
         let peak = devices.compactMap { $0.utilization }.max()
         let coreCount = devices.compactMap { $0.coreCount }.reduce(0, +)
-        let gpuSubtitle = coreCount > 0 ? "\(coreCount) core GPU" : "GPU integrata"
+        let gpuSubtitle = peak == nil ? "Non disponibile" : (coreCount > 0 ? "\(coreCount) core GPU" : "GPU integrata")
         overviewGPU.update(value: peak, subtitle: gpuSubtitle, fraction: (peak ?? 0) / 100)
         gpuValueLabel.stringValue = peak.map { String(format: "%.0f%%", $0) } ?? "—"
         gpuValueLabel.textColor = peak == nil ? .secondaryLabelColor : .systemPurple
         gpuSparklineView.values = peak == nil ? [] : history
+        overviewGPU.updateTrend(peak == nil ? [] : history)
 
         guard let device = devices.first else {
             gpuInfoLabel.stringValue = "Statistiche GPU non disponibili"
@@ -2612,7 +2592,7 @@ let layoutWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: PulseUI.popov
 layoutWindow.contentView = layoutRoot
 layoutRoot.layoutSubtreeIfNeeded()
 let scrollViews = layoutRoot.subviews.compactMap { $0 as? NSScrollView }
-assert(scrollViews.count == 2)
+assert(scrollViews.count == 5)
 for scroll in scrollViews {
     scroll.layoutSubtreeIfNeeded()
     scroll.contentView.layoutSubtreeIfNeeded()
@@ -2620,9 +2600,7 @@ for scroll in scrollViews {
 }
 guard let overviewDocument = scrollViews[0].documentView,
       let overviewStack = overviewDocument.subviews.first as? NSStackView,
-      let cardsStrip = overviewStack.arrangedSubviews.first as? NSStackView,
-      let detailDocument = scrollViews[1].documentView,
-      let detailStack = detailDocument.subviews.first as? NSStackView else {
+      let cardsStrip = overviewStack.arrangedSubviews.first as? NSStackView else {
     fatalError("missing expected overview/detail hierarchy")
 }
 assert(cardsStrip.frame.width > 330, "metric cards must fill compact popup")
@@ -2633,15 +2611,18 @@ assert(cardWidths.count == 3 && cardWidths.allSatisfy { $0 > 100 })
 assert((cardWidths.max() ?? 0) - (cardWidths.min() ?? 0) < 2)
 // Overview is the default and can be reached again from the advanced page.
 let pageScrolls = layoutRoot.subviews.compactMap { $0 as? NSScrollView }
-assert(pageScrolls.count == 2)
-assert(!pageScrolls[0].isHidden && pageScrolls[1].isHidden)
+assert(pageScrolls.count == 5)
+assert(!pageScrolls[0].isHidden && pageScrolls.dropFirst().allSatisfy { $0.isHidden })
 layoutProbe.overviewRAM.onSelect?()
-assert(pageScrolls[0].isHidden && !pageScrolls[1].isHidden)
+assert(pageScrolls[0].isHidden && !pageScrolls[3].isHidden)
 assert(layoutProbe.selectedDetail == 2)
-assert(detailStack.arrangedSubviews.enumerated().allSatisfy { $0.element.isHidden == ($0.offset != 2) })
-for i in 0..<4 { layoutProbe.showDetail(i); assert(layoutProbe.selectedDetail == i) }
+for i in 0..<4 {
+    layoutProbe.showDetail(i)
+    assert(layoutProbe.selectedDetail == i)
+    assert(pageScrolls.enumerated().allSatisfy { $0.element.isHidden == ($0.offset != i + 1) })
+}
 layoutProbe.showOverview()
-assert(!pageScrolls[0].isHidden && pageScrolls[1].isHidden)
+assert(!pageScrolls[0].isHidden && pageScrolls.dropFirst().allSatisfy { $0.isHidden })
 
 // Regression: short and long names must start at the same left edge, with the
 // full available name-column width rather than their own intrinsic width.

@@ -102,7 +102,9 @@ final class ThermalPulse: NSObject {
 
     override init() {
         super.init()
-        item.button?.title = "♨ —"
+        item.button?.title = "—"
+        item.button?.image = NSImage(systemSymbolName: "thermometer.medium", accessibilityDescription: "Temperatura")
+        item.button?.imagePosition = .imageLeft
         item.button?.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         item.button?.target = self; item.button?.action = #selector(toggle)
         popover.behavior = .transient; popover.contentViewController = dashboard
@@ -119,7 +121,7 @@ final class ThermalPulse: NSObject {
         guard let button = item.button else { return }
         popover.contentSize = dashboard.view.fittingSize
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        tick()
+        if ProcessInfo.processInfo.systemUptime - last >= 5 { tick() }
     }
     @objc private func tick() {
         let now = ProcessInfo.processInfo.systemUptime
@@ -133,7 +135,7 @@ final class ThermalPulse: NSObject {
                 guard let self = self else { return }
                 self.inFlight = false
                 self.dashboard.update(sample)
-                self.item.button?.title = "♨ " + ThermalSnapshot.temperature([sample.cpu, sample.gpu].compactMap { $0 }.max())
+                self.item.button?.title = ThermalSnapshot.temperature([sample.cpu, sample.gpu].compactMap { $0 }.max())
                 self.item.button?.toolTip = "ThermalPulse · massimo CPU/GPU rilevato"
                 if self.popover.isShown { self.popover.contentSize = self.dashboard.view.fittingSize }
             }

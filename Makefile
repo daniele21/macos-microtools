@@ -33,7 +33,7 @@ refresh-menumeter:
 	@pkill -x menumeter 2>/dev/null || true
 	@sleep 1
 	@nohup $(PREFIX)/menumeter >/dev/null 2>&1 </dev/null &
-	@echo "✓ MenuMeter refreshed (v4.3)"
+	@echo "✓ SystemPulse refreshed"
 
 bin/TerminalClip.app/Contents/MacOS/TerminalClip: tools/terminalclip/terminalclip.swift tools/terminalclip/Info.plist | bin
 	mkdir -p bin/TerminalClip.app/Contents/MacOS
@@ -69,7 +69,7 @@ install: build
 	mkdir -p $(PREFIX)
 	install -m 755 bin/menumeter $(PREFIX)/menumeter
 	cp bin/menumeter-combined.swift $(PREFIX)/menumeter.swift
-	@echo "✓ MenuMeter installed to $(PREFIX)/menumeter"
+	@echo "✓ SystemPulse installed to $(PREFIX)/menumeter"
 	$(MAKE) install-terminalclip
 	$(MAKE) install-runnerpulse
 	$(MAKE) install-displaypulse
