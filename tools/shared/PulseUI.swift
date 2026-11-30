@@ -13,15 +13,15 @@ enum PulseUI {
 
 
 // Single entry point for all menu extras. The tool supplies semantic content,
-// never its own padding. Native-only paths keep AppKit's necessary cell insets
-// for colored attributed titles / mixed template and non-template images.
+// never its own padding. Fit live content rather than reserving empty digit slots.
+// A passive drawing view bypasses native image/title insets for colored content.
 enum PulseMenuBar {
     static let side: CGFloat = 2
     static let gap: CGFloat = 2
     static let iconWidth: CGFloat = 12
     static let height: CGFloat = 18
     static let iconOnlyWidth: CGFloat = 20 + 2 * side
-    static let nativeInsets: CGFloat = 16
+    static let nativeInsets: CGFloat = 2 * side
     static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
 
     static func make(width: CGFloat) -> NSStatusItem {
@@ -41,10 +41,12 @@ enum PulseMenuBar {
         width(attributed: labels.map { text($0) })
     }
     static func width(attributed labels: [NSAttributedString]) -> CGFloat {
-        iconWidth + gap + ceil(labels.map { $0.size().width }.max() ?? 0) + side * 2
+        let textWidth = ceil(labels.map { $0.size().width }.max() ?? 0)
+        return iconWidth + (textWidth > 0 ? gap + textWidth : 0) + side * 2
     }
     static func nativeWidth(_ labels: [NSAttributedString], icon: CGFloat = 0) -> CGFloat {
-        ceil((labels.map { $0.size().width }.max() ?? 0) + nativeInsets + (icon > 0 ? icon + gap : 0))
+        let textWidth = ceil(labels.map { $0.size().width }.max() ?? 0)
+        return textWidth + nativeInsets + (icon > 0 ? icon + (textWidth > 0 ? gap : 0) : 0)
     }
     static func symbol(_ name: String, pointSize: CGFloat = 12) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -80,33 +82,80 @@ enum PulseMenuBar {
     }
     static func applyImage(_ button: NSStatusBarButton?, _ image: NSImage?) {
         guard let button = button else { return }
+        button.subviews.compactMap { $0 as? PulseMenuContentView }.forEach { $0.removeFromSuperview() }
         button.title = ""
         button.imagePosition = .imageOnly
         button.imageScaling = .scaleNone
         button.alignment = .center
         button.image = image
     }
-    static func apply(_ button: NSStatusBarButton?, symbol: String, label: String, width: CGFloat) {
-        applyImage(button, image(symbol: symbol, label: label, width: width))
+    static func apply(_ item: NSStatusItem, symbol: String, label: String) {
+        apply(item, icon: self.symbol(symbol), title: text(label))
+    }
+    static func apply(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString) {
+        let w = icon == nil ? nativeWidth([title]) : width(attributed: [title])
+        resize(item, width: w)
+        applyImage(item.button, image(icon: icon, title: title, width: w))
     }
     static func applyIcon(_ button: NSStatusBarButton?, symbol: String) {
         let icon = self.symbol(symbol, pointSize: 14)
         icon?.isTemplate = true
         applyImage(button, icon)
     }
-    static func applyNativeTitle(_ button: NSStatusBarButton?, _ title: NSAttributedString) {
-        guard let button = button else { return }
-        button.imagePosition = .noImage
-        button.attributedTitle = title
+    static func applyNativeTitle(_ item: NSStatusItem, _ title: NSAttributedString) {
+        applyColored(item, icon: nil, title: title)
     }
-    // Preserve independently colored icons while letting macOS tint the count.
-    static func applyMixed(_ button: NSStatusBarButton?, icon: NSImage?, label: String) {
-        guard let button = button else { return }
-        button.imagePosition = .imageLeft
-        button.imageScaling = .scaleProportionallyDown
-        button.image = icon
-        button.font = font
-        button.contentTintColor = nil
-        button.title = label
+    static func applyMixed(_ item: NSStatusItem, icon: NSImage?, label: String) {
+        if icon?.isTemplate == true {
+            apply(item, icon: icon, title: text(label))
+        } else {
+            let title = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+            applyColored(item, icon: icon, title: title)
+        }
+    }
+    private static func applyColored(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString) {
+        resize(item, width: nativeWidth([title], icon: icon == nil ? 0 : iconWidth))
+        guard let button = item.button else { return }
+        button.title = ""
+        button.image = nil
+        let view: PulseMenuContentView
+        if let existing = button.subviews.compactMap({ $0 as? PulseMenuContentView }).first {
+            view = existing
+        } else {
+            view = PulseMenuContentView(frame: button.bounds)
+            view.autoresizingMask = [.width, .height]
+            view.setAccessibilityElement(false)
+            button.addSubview(view)
+        }
+        view.title = title
+        view.icon = icon
+        view.needsDisplay = true
+    }
+}
+
+// Let the native status button own clicks, highlighting and accessibility.
+// Draw directly in its bounds so AppKit's cell does not add another inset.
+private final class PulseMenuContentView: NSView {
+    var title = NSAttributedString(string: "")
+    var icon: NSImage?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let size = title.size()
+        let iconSpace = icon == nil ? 0 : PulseMenuBar.iconWidth + (title.length > 0 ? PulseMenuBar.gap : 0)
+        let start = max(0, floor((bounds.width - iconSpace - ceil(size.width)) / 2))
+        if let icon = icon, icon.size.width > 0, icon.size.height > 0 {
+            let scale = min(PulseMenuBar.iconWidth / icon.size.width, 14 / icon.size.height)
+            let w = icon.size.width * scale
+            let h = icon.size.height * scale
+            icon.draw(in: NSRect(x: start + (PulseMenuBar.iconWidth - w) / 2,
+                                 y: (bounds.height - h) / 2, width: w, height: h),
+                      from: .zero, operation: .sourceOver, fraction: 1)
+        }
+        title.draw(at: NSPoint(x: start + iconSpace, y: floor((bounds.height - size.height) / 2)))
     }
 }
