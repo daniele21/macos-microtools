@@ -43,6 +43,7 @@ final class PowerWorker {
     init(directory: URL) { self.directory = directory }
     func tick() -> PowerPresentation {
         let sample = sampler.sample()
+        PulseTelemetry.record("powerpulse", metrics: ["watts": sample.watts], state: sample.source?.rawValue ?? "unavailable", interval: 0, at: sample.time)
         var archiveError: String?
         do {
             if archive == nil { archive = try PowerArchive(directory: directory, now: sample.time) }
