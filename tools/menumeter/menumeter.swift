@@ -41,7 +41,7 @@ private enum MenuBarText {
                      presentation(cpu: nil, gpu: nil, ram: nil, severity: 1, mode: mode),
                      presentation(cpu: 50, gpu: 50, ram: 50, severity: 1, mode: mode),
                      presentation(cpu: 0, gpu: 0, ram: 0, severity: 0, mode: mode)]
-        return ceil((cases.map { $0.size().width }.max() ?? 0) + 16)
+        return PulseMenuBar.nativeWidth(cases)
     }
     static func presentation(cpu: Double?, gpu: Double?, ram: Double?, severity: Int, mode: Int) -> NSAttributedString {
         if mode == 2 { return styled(cpu: cpu, gpu: gpu, ram: ram, severity: severity) }
@@ -93,8 +93,7 @@ private enum MenuBarText {
             styled(cpu: nil, gpu: nil, ram: nil, severity: 1),
             styled(cpu: 8, gpu: 0, ram: 69, severity: 0)
         ]
-        let maximumTextWidth = cases.map { $0.size().width }.max() ?? 0
-        return ceil(maximumTextWidth + 16)
+        return PulseMenuBar.nativeWidth(cases)
     }()
 
     // Colored status text is deliberately subtle: small metric dots and
@@ -2021,7 +2020,7 @@ final class DashboardViewController: NSViewController {
 // MARK: - MenuMeter Engine
 
 final class MenuMeter: NSObject, NSPopoverDelegate {
-    private let status = NSStatusBar.system.statusItem(withLength: MenuBarText.width(for: MenuBarText.mode))
+    private let status = PulseMenuBar.make(width: MenuBarText.width(for: MenuBarText.mode))
     private let popover = NSPopover()
     private let dashboard = DashboardViewController()
 
@@ -2054,7 +2053,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         super.init()
 
         if let button = status.button {
-            button.attributedTitle = MenuBarText.presentation(cpu: nil, gpu: nil, ram: nil, severity: 0, mode: MenuBarText.mode)
+            PulseMenuBar.applyNativeTitle(button, MenuBarText.presentation(cpu: nil, gpu: nil, ram: nil, severity: 0, mode: MenuBarText.mode))
             button.target = self
             button.action = #selector(togglePopover)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -2067,7 +2066,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
 
         dashboard.onStatusModeChange = { [weak self] in
             guard let self = self else { return }
-            self.status.length = MenuBarText.width(for: MenuBarText.mode)
+            PulseMenuBar.resize(self.status, width: MenuBarText.width(for: MenuBarText.mode))
             self.update()
         }
         dashboard.onQuit = { [weak self] in
@@ -2431,10 +2430,10 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         }
 
         let severity = latestHealth?.severity ?? 0
-        status.button?.attributedTitle = MenuBarText.presentation(cpu: latestCPUData?.total,
+        PulseMenuBar.applyNativeTitle(status.button, MenuBarText.presentation(cpu: latestCPUData?.total,
             gpu: gpuDevices.compactMap { $0.utilization }.max(),
             ram: latestRAMStats.map { $0.total > 0 ? 100 * $0.used / $0.total : 0 },
-            severity: severity, mode: MenuBarText.mode)
+            severity: severity, mode: MenuBarText.mode))
         status.button?.setAccessibilityLabel(MenuBarText.make(cpu: latestCPUData?.total, gpu: gpuDevices.compactMap { $0.utilization }.max(), ram: latestRAMStats.map { $0.total > 0 ? 100 * $0.used / $0.total : 0 }, severity: severity))
 
         if popover.isShown {
@@ -2467,9 +2466,9 @@ let statusStyleCases = [
     MenuBarText.styled(cpu: nil, gpu: nil, ram: nil, severity: 1),
     MenuBarText.styled(cpu: 9, gpu: 10, ram: 99, severity: 0)
 ]
-assert(statusStyleCases.allSatisfy { $0.size().width <= MenuBarText.fixedWidth - 16 },
+assert(statusStyleCases.allSatisfy { $0.size().width <= MenuBarText.fixedWidth - PulseMenuBar.nativeInsets },
        "colored labels must fit the reserved status-item width, including insets")
-assert(MenuBarText.fixedWidth == ceil(statusStyleCases.map { $0.size().width }.max()! + 16))
+assert(MenuBarText.fixedWidth == PulseMenuBar.nativeWidth(statusStyleCases))
 assert(MenuBarText.width(for: 0) < MenuBarText.width(for: 1))
 assert(MenuBarText.width(for: 1) < MenuBarText.width(for: 2))
 for mode in 0...2 {
