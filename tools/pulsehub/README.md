@@ -16,3 +16,5 @@ Quit PulseHub before refreshing its binary. Login switches configure the next GU
 Install the protected helper once from the LEDPulse branch with `make -C tools/ledpulse install-helper`. The separate card reads its configured policy from the root-owned state file and changes it using four fixed `sudo -n` commands. It never prompts for or stores a password, executes checkout code as root, or claims physical LED state. Auto / On / Off / Night (22:00–07:00). ThermalPulse remains in MenuMeter. See PR #34 for the LEDPulse backend.
 
 LEDPulse Schedule: edit Off at / Restore at (HH:mm), Save, then select Schedule. The card detects the schedule-capable helper; old installations retain the fixed interval until upgraded. Auto still returns LED control to Apple. Upgrade from the LEDPulse development branch as documented in PR #34. No GUI authentication prompt or automatic privileged installation.
+
+The schedule editor uses Combine @Published properties instead of SwiftUI @State macros, preserving Command Line Tools-only builds. Periodic refresh does not reset unsaved edits.

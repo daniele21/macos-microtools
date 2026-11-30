@@ -182,6 +182,19 @@ final class HubModel: ObservableObject {
     @Published var statuses: [String: ToolStatus] = [:]
     @Published var ledPolicy: String?
     @Published var ledSchedule: String?
+    // Combine-backed editor state, compatible with CLT-only Swift (no SwiftUI macros).
+    @Published var ledStart = "22:00"
+    @Published var ledEnd = "07:00"
+    private func receiveLEDSchedule(_ raw: String?) {
+        let previous = ledSchedule
+        guard raw != previous else { return }
+        let draftMatchesPrevious = previous == "\(ledStart) \(ledEnd)"
+        ledSchedule = raw
+        // Initialize on first load, or follow external edits only when the draft is clean.
+        guard previous == nil || draftMatchesPrevious,
+              let fields = raw?.split(separator: " "), fields.count == 2 else { return }
+        ledStart = String(fields[0]); ledEnd = String(fields[1])
+    }
     private func readLEDSchedule() -> String? {
         guard FileManager.default.isExecutableFile(atPath: Self.ledHelper),
               let raw = try? manager.command(Self.ledHelper, ["led-schedule-info"]) else { return nil }
@@ -205,7 +218,7 @@ final class HubModel: ObservableObject {
             }
             let schedule = self.readLEDSchedule()
             DispatchQueue.main.async {
-                self.busy = nil; self.ledSchedule = schedule
+                self.busy = nil; self.receiveLEDSchedule(schedule)
                 switch result {
                 case .success(let output): self.message = "LEDPulse · schedule saved"; self.log = output
                 case .failure(let error): self.failed = true; self.message = "LEDPulse · schedule failed"; self.log = error.localizedDescription
@@ -319,7 +332,7 @@ final class HubModel: ObservableObject {
                 self.scanning = false
                 guard self.busy == nil else { return }
                 self.ledPolicy = policy
-                self.ledSchedule = schedule
+                self.receiveLEDSchedule(schedule)
                 switch result {
                 case .success(let states): self.statuses = states
                 case .failure(let error): self.failed = true; self.message = error.localizedDescription
@@ -403,8 +416,6 @@ final class HubModel: ObservableObject {
 
 struct HubView: View {
     @ObservedObject var model: HubModel
-    @State private var ledStart = "22:00"
-    @State private var ledEnd = "07:00"
     @Environment(\.colorScheme) var scheme
     var dark: Bool { scheme == .dark }
     let filters = ["All tools", "Installed", "Running", "Available", "Updates"]
@@ -560,17 +571,17 @@ struct HubView: View {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Off at").font(.caption2).foregroundColor(.secondary)
-                            TextField("HH:mm", text: $ledStart).textFieldStyle(.roundedBorder)
+                            TextField("HH:mm", text: $model.ledStart).textFieldStyle(.roundedBorder).disabled(model.busy != nil)
                         }
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Restore at").font(.caption2).foregroundColor(.secondary)
-                            TextField("HH:mm", text: $ledEnd).textFieldStyle(.roundedBorder)
+                            TextField("HH:mm", text: $model.ledEnd).textFieldStyle(.roundedBorder).disabled(model.busy != nil)
                         }
-                        Button("Save") { model.saveLEDSchedule(start: ledStart, end: ledEnd) }
+                        Button("Save") { model.saveLEDSchedule(start: model.ledStart, end: model.ledEnd) }
                             .buttonStyle(.bordered)
-                            .disabled(model.busy != nil || !HubModel.validLEDTime(ledStart) ||
-                                      !HubModel.validLEDTime(ledEnd) || ledStart == ledEnd ||
-                                      saved == "\(ledStart) \(ledEnd)")
+                            .disabled(model.busy != nil || !HubModel.validLEDTime(model.ledStart) ||
+                                      !HubModel.validLEDTime(model.ledEnd) || model.ledStart == model.ledEnd ||
+                                      saved == "\(model.ledStart) \(model.ledEnd)")
                     }
                     Text("Daily · local time · enable Schedule to apply").font(.caption2).foregroundColor(.secondary)
                 } else {
@@ -587,12 +598,6 @@ struct HubView: View {
                 }.buttonStyle(.bordered)
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(BrandPanel(dark: dark))
-            .onAppear { loadLEDHours(model.ledSchedule) }
-            .onChange(of: model.ledSchedule) { loadLEDHours($0) }
-    }
-    private func loadLEDHours(_ raw: String?) {
-        guard let fields = raw?.split(separator: " "), fields.count == 2 else { return }
-        ledStart = String(fields[0]); ledEnd = String(fields[1])
     }
 
     func toolCard(_ tool: ToolSpec) -> some View {
