@@ -751,8 +751,7 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // StatusBar inserts new items to the left: create in reverse order.
         for provider in LLMProvider.allCases.reversed() {
-            // Initial width; the shared renderer fits the live quota label.
-            let item = PulseMenuBar.make(width: MenuBarGlyph.width(store.menuDensity))
+            let item = PulseMenuBar.make()
             item.isVisible = store.isVisible(provider)
             guard let button = item.button else { continue }
             button.tag = LLMProvider.allCases.firstIndex(of: provider) ?? 0
