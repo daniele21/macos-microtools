@@ -448,6 +448,14 @@ struct HubView: View {
                 Text("A modular control center for macOS.").font(.system(size: 13)).foregroundColor(.secondary)
             }
             Spacer()
+            Button {
+                let folder = PulseTelemetry.directory
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                    NSWorkspace.shared.open(folder)
+                } catch { NSApp.presentError(error) }
+            } label: { Label("Telemetry", systemImage: "chart.bar.xaxis") }
+                .help("Open the shared local telemetry archive")
             Button { model.sync() } label: { Label("Sync main", systemImage: "arrow.clockwise") }
                 .disabled(model.busy != nil)
         }
