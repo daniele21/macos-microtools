@@ -779,14 +779,12 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             // Weekly must be tied to the SAME Codex/Antigravity quota family
             // as the 5h window. QuotaPresentation already enforces that.
             let weekly = store.weekly(provider)
-            PulseMenuBar.resize(item, width: MenuBarGlyph.width(store.menuDensity))
             let labels = QuotaPresentation.menuLabels(
                 fiveHour: window, weekly: weekly,
                 showRemaining: store.showRemaining, density: store.menuDensity)
             let renderKey = store.menuDensity.rawValue + ":" + labels.text
             if renderedKeys[provider] != renderKey || button.image == nil {
-                PulseMenuBar.applyImage(button, MenuBarGlyph.image(provider: provider, labels: labels,
-                                                  density: store.menuDensity))
+                PulseMenuBar.apply(item, icon: MenuBarGlyph.symbol(provider), title: MenuBarGlyph.attributed(labels))
                 renderedKeys[provider] = renderKey
             }
             button.toolTip = QuotaPresentation.menuTooltip(
