@@ -3,13 +3,13 @@
 All menu-bar utilities use `PulseMenuBar` in `tools/shared/PulseUI.swift`.
 Do not create NSStatusItems directly or assign arbitrary item lengths.
 
-- Icon plus value: create with `PulseMenuBar.make(width:)`, then call
+- Icon plus value: create with `PulseMenuBar.make()`, then call
   `PulseMenuBar.apply(item, symbol:label:)`. The renderer measures the actual
   label at each update, with 2 pt outer insets and 2 pt icon/text gap.
   It resizes only when measured width changes; digit-count changes can move
   adjacent extras. Do not pad numbers or reserve an invisible alert slot.
-- Icon only: `PulseMenuBar.makeIcon()` and `applyIcon` (or `applyImage`
-  for a custom logo). Preserve an accessible label and tooltip.
+- Icon only: `PulseMenuBar.make()` and `applyIcon(item, symbol:)` or
+  `applyIcon(item, image:)` for a custom logo. Its width is measured from the icon itself. Preserve an accessible label and tooltip.
 - Multiple styled text runs: `apply(item, icon:title:)`.
 - Independent semantic colors: `applyNativeTitle` or `applyMixed`.
   The shared passive drawing view avoids AppKit cell padding while preserving
