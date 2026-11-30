@@ -43,7 +43,12 @@ final class PowerWorker {
     init(directory: URL) { self.directory = directory }
     func tick() -> PowerPresentation {
         let sample = sampler.sample()
-        PulseTelemetry.record("powerpulse", metrics: ["watts": sample.watts], state: sample.source?.rawValue ?? "unavailable", interval: 0, at: sample.time)
+        let defaults = UserDefaults.standard
+        let price = PowerPricing(tariff: (defaults.object(forKey: "powerpulse.tariff") as? NSNumber)?.doubleValue ?? PowerPricing.defaultTariff,
+                                 calibration: (defaults.object(forKey: "powerpulse.calibration") as? NSNumber)?.doubleValue ?? PowerPricing.defaultCalibration)
+        PulseTelemetry.record("powerpulse", metrics: ["watts": sample.watts, "uptime_seconds": sample.uptime,
+            "tariff_eur_per_kwh": price.tariff, "calibration": price.calibration],
+            state: sample.source?.rawValue ?? "unavailable", interval: 0, at: sample.time, session: sample.session.uuidString)
         var archiveError: String?
         do {
             if archive == nil { archive = try PowerArchive(directory: directory, now: sample.time) }
