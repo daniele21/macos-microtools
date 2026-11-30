@@ -419,14 +419,29 @@ test-whatspulse: build-whatspulse
 
 install-whatspulse: build-whatspulse
 	mkdir -p "$(HOME)/.local/opt"
-	@pkill -x WhatsPulse 2>/dev/null || true
+	@pkill -u "$(id -u)" -x WhatsPulse 2>/dev/null || true
+	@for attempt in 1 2 3 4 5 6 7 8 9 10; do \
+		if ! pgrep -u "$(id -u)" -x WhatsPulse >/dev/null 2>&1; then break; fi; \
+		sleep 1; \
+	done; \
+	if pgrep -u "$(id -u)" -x WhatsPulse >/dev/null 2>&1; then \
+		echo "WhatsPulse is still exiting; installation aborted to preserve the running app." >&2; exit 1; \
+	fi
 	rm -rf "$(HOME)/.local/opt/WhatsPulse.app"
 	ditto bin/WhatsPulse.app "$(HOME)/.local/opt/WhatsPulse.app"
 
 refresh-whatspulse:
 	$(MAKE) -B build-whatspulse
 	$(MAKE) install-whatspulse
-	open "$(HOME)/.local/opt/WhatsPulse.app"
+	@for attempt in 1 2 3 4 5; do \
+		if pgrep -u "$(id -u)" -x WhatsPulse >/dev/null 2>&1; then exit 0; fi; \
+		if /usr/bin/open -n "$(HOME)/.local/opt/WhatsPulse.app"; then \
+			sleep 1; \
+			if pgrep -u "$(id -u)" -x WhatsPulse >/dev/null 2>&1; then exit 0; fi; \
+		fi; \
+		sleep 1; \
+	done; \
+	echo "WhatsPulse installed but could not be launched; check macOS crash reports and GUI session." >&2; exit 1
 
 uninstall-whatspulse:
 	@/bin/bash tools/whatspulse/login-item.sh disable
