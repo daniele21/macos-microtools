@@ -885,6 +885,7 @@ final class RunnerPulseState: ObservableObject {
         )
         lastLocalPollWasFresh = currentFresh
         localSnapshots = current
+        PulseTelemetry.record("runnerpulse-local", metrics: ["snapshot_count": Double(current.count), "fresh_count": Double(current.filter { $0.isFresh() }.count)], state: currentFresh ? "fresh" : "stale", interval: 15)
         // Refresh immediately when the last live local heartbeat disappears,
         // rather than waiting for the next slow GitHub polling interval.
         if fallback { refresh(force: true) }
@@ -916,6 +917,7 @@ final class RunnerPulseState: ObservableObject {
             let result = await RunnerPulseAPI(token: token).load(repositories: repos, organizations: orgs)
             guard generation == current else { return }
             snapshot = result
+            PulseTelemetry.record("runnerpulse-remote", metrics: ["running": Double(result.running.count), "queued": Double(result.queued.count)], interval: 0)
             refreshing = false
             schedule()
         }
