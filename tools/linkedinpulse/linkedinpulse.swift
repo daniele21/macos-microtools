@@ -116,7 +116,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     private let messages = URL(string: "https://www.linkedin.com/messaging/")!
     private let network = URL(string: "https://www.linkedin.com/mynetwork/")!
     private let defaults = UserDefaults.standard
-    private let statusItem = NSStatusBar.system.statusItem(withLength: 28)
+    private let statusItem = NSStatusBar.system.statusItem(withLength: 24)
     private let popover = NSPopover()
     private let dot = BadgeDot(frame: NSRect(x: 0, y: 0, width: 7, height: 7))
     private let info = NSTextField(labelWithString: "Connecting…")
@@ -176,6 +176,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         image.isTemplate = true
         button.image = image
         button.imagePosition = .imageOnly
+        button.imageScaling = .scaleNone
         button.target = self
         button.action = #selector(togglePopover)
         dot.translatesAutoresizingMaskIntoConstraints = false
@@ -184,7 +185,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: 7),
             dot.heightAnchor.constraint(equalToConstant: 7),
-            dot.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -3),
+            dot.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -2),
             dot.topAnchor.constraint(equalTo: button.topAnchor, constant: 2)
         ])
         setState(.unknown)
