@@ -171,6 +171,7 @@ final class ToolManager {
 }
 
 final class HubModel: ObservableObject {
+    let appearance = PulseAppearanceEditorModel()
     @Published var root: URL
     @Published var statuses: [String: ToolStatus] = [:]
     @Published var ledPolicy: String?
@@ -370,7 +371,7 @@ struct HubView: View {
             sidebar
             Divider()
             if model.filter == "Appearance" {
-                PulseAppearanceView(tools: model.catalog)
+                PulseAppearanceView(tools: model.catalog, model: model.appearance)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(PulseBrand.canvas(dark))
             } else {

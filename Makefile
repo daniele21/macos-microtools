@@ -348,6 +348,11 @@ refresh-pulsehub:
 	open "$(HOME)/Applications/PulseHub.app"
 
 test-pulsehub: | bin
+	@# Keep the entire launcher compatible with standalone Command Line Tools.
+	@if grep -nE '^[[:space:]]*@(State|Bindable|Observable)([[:space:]]|\(|$)' tools/pulsehub/*.swift; then \
+		echo 'PulseHub compatibility check failed: use Combine observation, not SDK-dependent SwiftUI macros.' >&2; \
+		exit 1; \
+	fi
 	$(SWIFTC) tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/tests/main.swift -o bin/pulsehub-tests
 	./bin/pulsehub-tests
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-pulsehub && plutil -lint bin/PulseHub.app/Contents/Info.plist && codesign --verify --strict bin/PulseHub.app && test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/PulseHub.app/Contents/Info.plist)" = false; fi

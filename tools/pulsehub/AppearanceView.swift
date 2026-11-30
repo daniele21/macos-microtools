@@ -1,15 +1,39 @@
 import AppKit
 import SwiftUI
+import Combine
+
+// Owned by HubModel for the lifetime of the launcher. Avoid SDK-dependent
+// SwiftUI state macros: Command Line Tools builds support Combine observation.
+final class PulseAppearanceEditorModel: ObservableObject {
+    @Published private(set) var config = PulseAppearanceConfig()
+    @Published var selection = ""
+    @Published var previewDark = true
+    @Published private(set) var loadError: String?
+    @Published private(set) var saveError: String?
+    @Published var confirmReset = false
+
+    func load() {
+        do { config = try PulseAppearanceStore.load(); loadError = nil; saveError = nil }
+        catch { loadError = "Cannot read local appearance settings: " + error.localizedDescription }
+    }
+
+    func persist(_ next: PulseAppearanceConfig) {
+        guard loadError == nil else { return }
+        do { try PulseAppearanceStore.save(next); config = next; saveError = nil }
+        catch { saveError = "Not saved: " + error.localizedDescription }
+    }
+}
 
 struct PulseAppearanceView: View {
     let tools: [ToolSpec]
+    @ObservedObject var model: PulseAppearanceEditorModel
     @Environment(\.colorScheme) private var scheme
-    @State private var config = PulseAppearanceConfig()
-    @State private var selection = ""
-    @State private var previewDark = true
-    @State private var loadError: String?
-    @State private var saveError: String?
-    @State private var confirmReset = false
+
+    private var config: PulseAppearanceConfig { model.config }
+    private var selection: String { model.selection }
+    private var previewDark: Bool { model.previewDark }
+    private var loadError: String? { model.loadError }
+    private var saveError: String? { model.saveError }
 
     private var items: [PulseAppearanceItem] {
         tools.flatMap { PulseAppearanceItem.items(toolID: $0.id, name: $0.name, symbol: $0.symbol) }
@@ -30,7 +54,7 @@ struct PulseAppearanceView: View {
                     Text("Personalize menu bar items. Changes are saved on this Mac.").font(.system(size: 13)).foregroundColor(.secondary)
                 }
                 Spacer()
-                Button("Reset all") { confirmReset = true }.disabled(loadError != nil)
+                Button("Reset all") { model.confirmReset = true }.disabled(loadError != nil)
             }
             if let error = loadError {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundColor(.orange).font(.caption)
@@ -43,14 +67,14 @@ struct PulseAppearanceView: View {
                 HStack {
                     Text("MENU BAR PREVIEW").font(.system(size: 11, weight: .semibold)).tracking(1)
                     Spacer()
-                    Picker("Preview", selection: $previewDark) {
+                    Picker("Preview", selection: $model.previewDark) {
                         Text("Light").tag(false); Text("Dark").tag(true)
                     }.pickerStyle(.segmented).frame(width: 125).labelsHidden()
                 }
                 ScrollView(.horizontal, showsIndicators: true) {
                     HStack(spacing: 4) {
                         ForEach(items) { item in
-                            Button { selection = item.id } label: {
+                            Button { model.selection = item.id } label: {
                                 preview(item).padding(2)
                                     .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected?.id == item.id ? Color.gray : Color.clear, lineWidth: 1))
                             }.buttonStyle(.plain).help(item.name)
@@ -73,7 +97,7 @@ struct PulseAppearanceView: View {
                 ScrollView {
                     VStack(spacing: 4) {
                         ForEach(items) { item in
-                            Button { selection = item.id } label: {
+                            Button { model.selection = item.id } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: item.symbol).frame(width: 18)
                                     Text(item.name).lineLimit(1)
@@ -101,21 +125,14 @@ struct PulseAppearanceView: View {
             }.font(.caption).foregroundColor(.secondary)
         }.padding(24)
         .onAppear { load() }
-        .alert("Reset every appearance setting?", isPresented: $confirmReset) {
+        .alert("Reset every appearance setting?", isPresented: $model.confirmReset) {
             Button("Reset all", role: .destructive) { persist(.init()) }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Restore the native macOS style and remove individual overrides.") }
     }
 
-    private func load() {
-        do { config = try PulseAppearanceStore.load(); loadError = nil; saveError = nil }
-        catch { loadError = "Cannot read local appearance settings: " + error.localizedDescription }
-    }
-    private func persist(_ next: PulseAppearanceConfig) {
-        guard loadError == nil else { return }
-        do { try PulseAppearanceStore.save(next); config = next; saveError = nil }
-        catch { saveError = "Not saved: " + error.localizedDescription }
-    }
+    private func load() { model.load() }
+    private func persist(_ next: PulseAppearanceConfig) { model.persist(next) }
     private func change<T>(_ item: PulseAppearanceItem, _ key: WritableKeyPath<PulseAppearanceStyle, T>, _ value: T) {
         var next = config
         var style = next.style(item.id)
