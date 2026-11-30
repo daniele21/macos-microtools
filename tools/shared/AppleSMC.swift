@@ -247,10 +247,13 @@ struct LEDExperiment {
             }
         }
     }
-    func isOff() throws -> Bool {
-        let reading = try smc.read("LSOF")
-        guard let n = reading.numeric, n == 0 || n == 1 else { throw SMCError.invalid("Unknown LSOF state") }
-        return n == 1
+    // Mac18,5 hardware observation: LSOF can lag or disagree with the visible LED.
+    // Diagnostic only; a read failure or mismatch must not undo an accepted write.
+    func feedback() -> String {
+        guard let reading = try? smc.read("LSOF"), let n = reading.numeric, n == 0 || n == 1 else {
+            return "LSOF=unavailable"
+        }
+        return "LSOF=\(Int(n))"
     }
     func perform(_ action: LEDAction) throws {
         let response = try smc.transport.exchange(action.packet())
@@ -260,20 +263,17 @@ struct LEDExperiment {
     // after an off request, including ambiguous transport failures.
     func test(model: String, wait: () -> Void, report: (String) -> Void) throws {
         try verifyProfile(model: model)
-        guard try !isOff() else { throw SMCError.invalid("Start with the LED visibly on and LSOF=0") }
         try perform(.restore)
-        guard try !isOff() else { throw SMCError.invalid("Restore preflight did not report LED on") }
-        report("Restore preflight accepted. Attempting 5-second LED off test.")
+        report("Restore preflight accepted (\(feedback())). Attempting 5-second LED off test.")
         var testError: Error?
         do {
             try perform(.off)
-            report("LSOF after off request: \(try isOff() ? 1 : 0)")
+            report("Off request accepted; \(feedback()) (diagnostic only).")
             wait()
         } catch { testError = error }
         do {
             try perform(.restore)
-            guard try !isOff() else { throw SMCError.invalid("LSOF still reports off after restore") }
-            report("Restore accepted; LSOF=0.")
+            report("Restore request accepted; \(feedback()). Verify the physical LED; automatic behavior is not independently verified.")
         } catch {
             // Best-effort fallback to the original on state; automatic mode may
             // still need manual restore. Never claim restore if it failed.

@@ -63,6 +63,9 @@ final class MockLEDTransport: SMCTransport {
     var off = false
     var actions: [String] = []
     var failOff = false
+    var failRestore = false
+    var feedbackOverride: UInt8?
+    var failFeedback = false
     func exchange(_ p: Packet) throws -> Packet {
         let key = FourCC.decode(p.get(0))
         var result = Packet()
@@ -74,10 +77,12 @@ final class MockLEDTransport: SMCTransport {
             result.bytes[36] = key == "LSOF" ? 128 : 80
         case 5:
             guard key == "LSOF" else { throw SMCError.invalid("Unexpected read") }
-            result.bytes[48] = off ? 1 : 0
+            if failFeedback { throw SMCError.transport("Simulated feedback unavailable") }
+            result.bytes[48] = feedbackOverride ?? (off ? 1 : 0)
         case 6:
             guard LEDWritePolicy.permits(p) else { throw SMCError.invalid("Rejected write") }
             actions.append("\(key):\(p.bytes[48])")
+            if key == "LSRB" && failRestore && actions.count > 1 { throw SMCError.transport("Simulated restore failure") }
             off = key == "LSOO" && p.bytes[48] == 0
             if off && failOff { throw SMCError.transport("Simulated ambiguous failure") }
         default: throw SMCError.invalid("Unexpected command")
@@ -107,11 +112,24 @@ func ledSelfTest() throws {
     } catch { try require(mock.actions.isEmpty, "wrong model must never write") }
     try led.test(model: "Mac18,5", wait: {}, report: { _ in })
     try require(mock.actions == ["LSRB:1", "LSOO:0", "LSRB:1"] && !mock.off, "normal restore")
+    for stale in [UInt8(0), UInt8(1)] {
+        mock.actions = []; mock.feedbackOverride = stale
+        try led.test(model: "Mac18,5", wait: {}, report: { _ in })
+        try require(mock.actions == ["LSRB:1", "LSOO:0", "LSRB:1"] && !mock.off, "stale feedback does not trigger fallback")
+    }
+    mock.actions = []; mock.failFeedback = true
+    try led.test(model: "Mac18,5", wait: {}, report: { _ in })
+    try require(mock.actions == ["LSRB:1", "LSOO:0", "LSRB:1"], "unavailable feedback does not trigger fallback")
+    mock.failFeedback = false; mock.feedbackOverride = nil
     mock.actions = []; mock.failOff = true
     var failed = false
     do { try led.test(model: "Mac18,5", wait: {}, report: { _ in }) }
     catch { failed = true }
     try require(failed && mock.actions == ["LSRB:1", "LSOO:0", "LSRB:1"] && !mock.off, "restore after ambiguous write error")
+    mock.actions = []; mock.failOff = false; mock.failRestore = true; failed = false
+    do { try led.test(model: "Mac18,5", wait: {}, report: { _ in }) }
+    catch { failed = true }
+    try require(failed && mock.actions == ["LSRB:1", "LSOO:0", "LSRB:1", "LSOO:1"], "actual restore failure triggers fallback")
 }
 #endif
 
@@ -122,14 +140,15 @@ func emit<T: Encodable>(_ value: T) throws {
 }
 
 #if os(macOS)
-func hardwareModel() -> String {
+func sysctlText(_ name: String) -> String? {
     var count = 0
-    guard sysctlbyname("hw.model", nil, &count, nil, 0) == 0, (1...256).contains(count) else { return "unknown" }
+    guard sysctlbyname(name, nil, &count, nil, 0) == 0, (1...256).contains(count) else { return nil }
     var buffer = [CChar](repeating: 0, count: count)
-    let result = buffer.withUnsafeMutableBytes { sysctlbyname("hw.model", $0.baseAddress, &count, nil, 0) }
-    guard result == 0, buffer.contains(0) else { return "unknown" }
+    let result = buffer.withUnsafeMutableBytes { sysctlbyname(name, $0.baseAddress, &count, nil, 0) }
+    guard result == 0, buffer.contains(0) else { return nil }
     return buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
 }
+func hardwareModel() -> String { sysctlText("hw.model") ?? "unknown" }
 #endif
 
 
@@ -177,9 +196,16 @@ struct LEDPolicy {
     static func apply(_ action: LEDAction, using led: LEDExperiment) throws {
         try led.verifyProfile(model: hardwareModel())
         try led.perform(action)
-        let actual = try led.isOff()
-        guard actual == (action == .off) else {
-            throw SMCError.invalid("LED feedback did not match request (LSOF=\(actual ? 1 : 0))")
+        // Driver acceptance is not physical confirmation. LSOF is diagnostic only.
+    }
+    static func marker(_ action: LEDAction) -> String? {
+        guard let boot = sysctlText("kern.bootsessionuuid"), !boot.isEmpty else { return nil }
+        return "\(boot):\(action)"
+    }
+    static func record(_ action: LEDAction) throws {
+        if let value = marker(action) { try store(value, at: appliedURL) }
+        else if FileManager.default.fileExists(atPath: appliedURL.path) {
+            try FileManager.default.removeItem(at: appliedURL)
         }
     }
     static func set(_ desired: LEDMode) throws {
@@ -191,7 +217,7 @@ struct LEDPolicy {
             do {
                 try apply(action, using: led)
                 // Write the marker first, then commit the desired mode.
-                try store(String(describing: action), at: appliedURL)
+                try record(action)
                 try store(desired.rawValue, at: modeURL)
             } catch {
                 // A failed mode change must not leave the previous policy silently overridden.
@@ -199,7 +225,7 @@ struct LEDPolicy {
                 try? FileManager.default.removeItem(at: appliedURL)
                 throw error
             }
-            print("LED policy: \(desired.rawValue); LSOF=\(try led.isOff() ? 1 : 0)")
+            print("LED policy: \(desired.rawValue); request accepted; \(led.feedback()) (diagnostic only). Verify physical LED.")
         }
     }
     static func tick() throws {
@@ -210,12 +236,12 @@ struct LEDPolicy {
             let action = desired.action(hour: Calendar.current.component(.hour, from: Date()))
             let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport(ledExperiment: true)))
             try led.verifyProfile(model: hardwareModel())
-            let marker = try? String(contentsOf: appliedURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-            let off = try led.isOff()
-            // Outside the night window, restore once on transition only.
-            if marker == String(describing: action) && (action == .restore || off == (action == .off)) { return }
+            let previous = try? String(contentsOf: appliedURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            // Forced modes reassert every 60s because feedback cannot detect drift.
+            // Daytime Night mode restores once per transition/boot, not every tick.
+            if action == .restore, let current = marker(action), previous == current { return }
             try apply(action, using: led)
-            try store(String(describing: action), at: appliedURL)
+            try record(action)
         }
     }
 }
@@ -244,7 +270,7 @@ func run() throws {
     if args == ["led-status"] {
         let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport()))
         try led.verifyProfile(model: hardwareModel())
-        print("LSOF: \(try led.isOff() ? 1 : 0) (1=off, experimental interpretation)")
+        print("\(led.feedback()) (diagnostic only; not a physical LED state)")
         return
     }
     if args == ["led-test", "--confirm"] || args == ["led-restore", "--confirm"] {
@@ -252,7 +278,7 @@ func run() throws {
         if args[0] == "led-restore" {
             try led.verifyProfile(model: hardwareModel())
             try led.perform(.restore)
-            print("Restore request accepted; LSOF=\(try led.isOff() ? 1 : 0). Verify the physical LED.")
+            print("Restore request accepted; \(led.feedback()). Verify the physical LED.")
             return
         }
         // Handle ordinary Ctrl-C / termination as an early wake, not a bypass

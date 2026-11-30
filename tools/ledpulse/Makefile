@@ -14,3 +14,7 @@ install-helper: test
 	sudo /bin/bash install-helper.sh
 uninstall-helper:
 	sudo /bin/bash uninstall-helper.sh
+
+.PHONY: upgrade-helper
+upgrade-helper: test
+	sudo /bin/bash upgrade-helper.sh

@@ -46,8 +46,7 @@ Run locally in front of the Mac, with the LED visibly on, not via CI or SSH:
     tools/ledpulse/ledpulse-smc led-status
     tools/ledpulse/ledpulse-smc led-test --confirm
 
-The test verifies model, type, size and observed attributes, requires LSOF=0,
-preflights restore, requests off, waits up to 5 seconds and attempts restore.
+The test verifies model, type, size and observed attributes, preflights restore, requests off, waits up to 5 seconds and attempts restore.
 Ctrl-C and SIGTERM shorten the wait. Restore is attempted even after an
 ambiguous off error. If automatic restore fails it attempts ON as fallback.
 No guarantee against SIGKILL, crashes, firmware hangs, or power failure.
@@ -56,14 +55,13 @@ Manual recovery command:
     tools/ledpulse/ledpulse-smc led-restore --confirm
 
 If the driver rejects writes, stop and report the exact error; do not disable
-SIP or install a setuid helper. No root escalation is automatic. No permanent
-off/on command is exposed yet. Verify the physical LED before and after;
+SIP or install a setuid helper. No root escalation is automatic. Persistent commands are documented below. Verify the physical LED before and after;
 LSOF alone is not evidence that the actual light changed. Do not run during
 hardware diagnostics or firmware recovery. Normal MenuMeter builds cannot
 enable write commands, including with a runtime argument.
 
 ### Observed Mac18,5 / macOS 27.0.1 behavior
-Unprivileged reads and enumeration of 2066 keys succeeded; the LED restore preflight returned IOKit 0xe00002c1 (kIOReturnNotPrivileged). The OFF request was not reached. A root-only local experiment may distinguish a normal administrator privilege requirement from an additional driver entitlement restriction; root is not guaranteed to work. Do not change SIP or attempt to bypass entitlement enforcement. No permanent helper has been installed.
+Unprivileged reads and enumeration of 2066 keys succeeded; the LED restore preflight returned IOKit 0xe00002c1 (kIOReturnNotPrivileged). The OFF request was not reached. A root-only local experiment may distinguish a normal administrator privilege requirement from an additional driver entitlement restriction; root is not guaranteed to work. Do not change SIP or attempt to bypass entitlement enforcement. A helper was subsequently installed and tested on the user's Mac.
 
 ## Persistent policy (Mac18,5)
 
@@ -87,3 +85,8 @@ effort and hardware/OS dependent. Check physical LED; LSOF is feedback only.
 To remove (or before upgrading), run make -C tools/ledpulse uninstall-helper.
 If restore fails, the grant and timer are removed but root helper remains for
 manual recovery. No persistent service is installed by normal make test.
+
+### Feedback correction and upgrade
+On Mac18,5, the user observed physical LED switching even though immediate LSOF readings disagreed with the requested action (0 after OFF, 1 after RESTORE). LSOF is therefore diagnostic only: a successful transport/firmware result is reported as an accepted request, not proof of the physical state. A real SMC error still fails the command; failed policy changes attempt rollback. The temporary test restores after five seconds, with ON fallback only on a real restore command error. Automatic behavior itself is not independently confirmed. Forced On/Off (including Night's off window) are reasserted every 60 seconds; during Night's daytime window, restore is issued once per transition/boot when a boot session identifier is available. Auto does not perform periodic writes.
+
+For an existing installation, use `make -C tools/ledpulse upgrade-helper` from the trusted checkout. It preserves the saved policy, existing sudoers rule and LaunchDaemon, replaces only the protected executable, and rolls it back if the new daemon cannot bootstrap. Run locally and verify the physical LED after switching modes. An administrator password is needed for the upgrade.
