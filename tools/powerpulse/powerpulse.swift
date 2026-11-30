@@ -5,7 +5,8 @@ final class PowerSampler {
     private var smc: SMC?
     private var metadata: [PowerSource: KeyInfo] = [:]
     private var lastDiscovery = -Double.infinity
-    private let session = UUID()
+    private assert(PowerPulse.menuLabel(9.5) == "9.5 W" && PowerPulse.menuLabel(1000) == "1000 W")
+let session = UUID()
 
     func sample() -> PowerReading {
         let uptime = ProcessInfo.processInfo.systemUptime
@@ -144,7 +145,12 @@ final class PowerDashboard: NSViewController {
     }
 }
 final class PowerPulse: NSObject {
-    private let item = NSStatusBar.system.statusItem(withLength: 85)
+    private static let menuWidth = PulseMenuGlyph.width(["99.9 W", "1000 W", "— W"])
+    private let item = NSStatusBar.system.statusItem(withLength: PowerPulse.menuWidth)
+    static func menuLabel(_ watts: Double?) -> String {
+        guard let watts = watts else { return "— W" }
+        return watts >= 99.95 ? String(format: "%.0f W", watts) : String(format: "%.1f W", watts)
+    }
     private let popover = NSPopover()
     private let dashboard: PowerDashboard
     private let worker: PowerWorker
@@ -155,10 +161,7 @@ final class PowerPulse: NSObject {
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PowerPulse/samples", isDirectory: true)
         dashboard = PowerDashboard(directory: directory); worker = PowerWorker(directory: directory)
         super.init()
-        item.button?.title = "— W"
-        item.button?.image = NSImage(systemSymbolName: "bolt", accessibilityDescription: "Potenza")
-        item.button?.imagePosition = .imageLeft
-        item.button?.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        PulseMenuGlyph.apply(item.button, symbol: "bolt", label: "— W", width: Self.menuWidth)
         item.button?.target = self; item.button?.action = #selector(toggle)
         popover.behavior = .transient; popover.contentViewController = dashboard
         dashboard.onResize = { [weak self] in
@@ -183,8 +186,11 @@ final class PowerPulse: NSObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.inFlight = false; self.dashboard.update(p)
-                self.item.button?.title = p.reading.watts.map { String(format: "%.1f W", $0) } ?? "— W"
-                self.item.button?.toolTip = p.reading.source?.description ?? "Sensore non disponibile"
+                let label = PowerPulse.menuLabel(p.reading.watts)
+                PulseMenuGlyph.apply(self.item.button, symbol: "bolt", label: label, width: PowerPulse.menuWidth)
+                let exact = p.reading.watts.map { String(format: "%.1f W", $0) } ?? "— W"
+                self.item.button?.toolTip = exact + " · " + (p.reading.source?.description ?? "Sensore non disponibile")
+                self.item.button?.setAccessibilityLabel("PowerPulse · " + exact)
                 if self.popover.isShown { self.popover.contentSize = self.dashboard.view.fittingSize }
             }
         }
