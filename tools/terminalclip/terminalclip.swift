@@ -437,6 +437,7 @@ final class TerminalClipApp: NSObject {
 
     fileprivate func execute(_ action: ClipAction) {
         guard !copying else { return }
+        PulseTelemetry.record("terminalclip", metrics: ["copy_attempt": 1], interval: 0)
         if popover.isShown { popover.performClose(nil) }
         if case .command = action {
             guard let m = currentMetadata() else { feedback("Attiva Zsh e consenti Automazione", false); return }

@@ -254,6 +254,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
 
     private func setState(_ next: BadgeState) {
         state = next
+        PulseTelemetry.record("linkedinpulse", metrics: [:], state: next.rawValue, interval: 60)
         dot.isHidden = next != .unread
         let label: String
         switch next {

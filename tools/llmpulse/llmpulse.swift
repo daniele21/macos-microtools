@@ -133,6 +133,7 @@ final class LLMPulseStore: ObservableObject {
                     let existing = self.snapshots[provider]
                     if existing == nil || snapshot.capturedAt >= existing!.capturedAt {
                         self.snapshots[provider] = snapshot
+                        self.recordQuota(snapshot)
                     }
                     self.errors.removeValue(forKey: provider)
                     if provider != .claude {
@@ -148,10 +149,20 @@ final class LLMPulseStore: ObservableObject {
         }
     }
 
+    private func recordQuota(_ snapshot: QuotaSnapshot) {
+        var metrics: [String: Double?] = [:]
+        // Store only bounded quota percentages, no account identifiers or raw payloads.
+        for (index, window) in snapshot.windows.prefix(32).enumerated() {
+            metrics["window_\(index)_used_percent"] = window.usedPercent
+        }
+        PulseTelemetry.record("llmpulse-" + snapshot.provider.rawValue, metrics: metrics,
+                              interval: 0, at: snapshot.capturedAt)
+    }
     private func observeClaudeFile() {
         guard let fresh = QuotaFiles.read(at: QuotaFiles.claudeFile(), provider: .claude),
               fresh.capturedAt > (snapshots[.claude]?.capturedAt ?? .distantPast) else { return }
         snapshots[.claude] = fresh
+        recordQuota(fresh)
         errors.removeValue(forKey: .claude)
         didUpdate?()
     }
@@ -755,9 +766,150 @@ private enum MenuBarGlyph {
     }
 }
 
+private final class KorgisMonitor: ObservableObject {
+    @Published private(set) var snapshot: KorgisProcessSnapshot?
+    @Published private(set) var history: [KorgisProcessSnapshot] = []
+    @Published private(set) var energy: KorgisEnergyWindow?
+    private let queue = DispatchQueue(label: "llmpulse.korgis.process", qos: .utility)
+    private var timer: Timer?
+    private var inFlight = false
+    var didUpdate: (() -> Void)?
+    func start() {
+        let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
+        timer = t; RunLoop.main.add(t, forMode: .common); tick()
+    }
+    private func tick() {
+        guard !inFlight else { return }; inFlight = true
+        queue.async { [weak self] in
+            var sample = KorgisProcessCore.sample()
+            sample.gpuSystemPercent = GPUReader.snapshot().compactMap { $0.utilization }.max()
+            sample.physicalRAMBytes = Double(ProcessInfo.processInfo.physicalMemory)
+            let current = sample
+            PulseTelemetry.record("llmpulse-korgis", metrics: ["instances": sample.available ? Double(sample.roots) : nil,
+                "process_count": sample.available ? Double(sample.count) : nil, "cpu_percent_ps": sample.cpu,
+                "rss_bytes_sum": sample.rssBytes, "ram_rss_percent_of_physical": sample.ramPercent,
+                "gpu_system_percent": sample.gpuSystemPercent], state: sample.state, interval: 0, at: sample.time)
+            let since = sample.time.addingTimeInterval(-300)
+            let energy = KorgisEnergyCorrelation.calculate(power: PulseTelemetry.recent("powerpulse", since: since, now: sample.time),
+                process: PulseTelemetry.recent("llmpulse-korgis", since: since, now: sample.time))
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.energy = energy
+                self.snapshot = current
+                self.history.append(current)
+                self.history.removeAll { current.time.timeIntervalSince($0.time) > 3600 }
+                self.inFlight = false; self.didUpdate?()
+            }
+        }
+    }
+}
+private struct KorgisMonitorView: View {
+    @ObservedObject var monitor: KorgisMonitor
+    private var sample: KorgisProcessSnapshot? { monitor.snapshot }
+    private var state: String {
+        switch sample?.state {
+        case "running": return "Processo presente"
+        case "offline": return "Non rilevato"
+        case "unavailable": return "Lettura non disponibile"
+        default: return "Rilevamento…"
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "cpu").foregroundColor(.teal)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Korgis").font(.headline)
+                    Text("Monitor passivo dei processi").font(.caption).foregroundColor(.secondary)
+                }
+                Spacer()
+                Text(state).font(.caption).foregroundColor(.secondary)
+            }
+            Divider()
+            VStack(spacing: 10) {
+                resourceRow("CPU", scope: "Korgis · processi", symbol: "cpu", tint: .blue,
+                            value: sample?.cpu.map { String(format: "%.1f%%", $0) } ?? "—",
+                            fraction: sample?.cpu.map { $0 / (100 * Double(max(1, ProcessInfo.processInfo.activeProcessorCount))) },
+                            series: monitor.history.suffix(60).map { $0.cpu },
+                            ceiling: 100 * Double(max(1, ProcessInfo.processInfo.activeProcessorCount)))
+                Divider()
+                resourceRow("GPU", scope: "Intero Mac · IOKit", symbol: "gpu", tint: .purple,
+                            value: sample?.gpuSystemPercent.map { String(format: "%.1f%%", $0) } ?? "—",
+                            fraction: sample?.gpuSystemPercent.map { $0 / 100 },
+                            series: monitor.history.suffix(60).map { $0.gpuSystemPercent }, ceiling: 100)
+                Divider()
+                resourceRow("RAM", scope: sample?.ramPercent.map { String(format: "Korgis · RSS %.1f%%", $0) } ?? "Korgis · RSS",
+                            symbol: "memorychip", tint: .teal,
+                            value: sample?.rssBytes.map { String(format: "%.2f GB", $0 / 1e9) } ?? "—",
+                            fraction: sample?.ramPercent.map { $0 / 100 },
+                            series: monitor.history.suffix(60).map { $0.ramPercent }, ceiling: 100)
+            }
+            Text("Grafici · ultimi 5 min di campioni").font(.caption2).foregroundColor(.secondary)
+            HStack {
+                Text(sample.flatMap { $0.available ? "\($0.roots) istanze · \($0.count) processi" : nil } ?? "Processi non disponibili")
+                    .font(.caption).foregroundColor(.secondary)
+                Spacer()
+            }
+            Divider()
+            Text("Energia Mac · presenza Korgis · 5 min").font(.caption).foregroundColor(.secondary)
+            HStack {
+                metric("Energia osservata", monitor.energy.map { String(format: "%.3f Wh", $0.wattHours) } ?? "—")
+                Spacer()
+                metric("Costo stimato", monitor.energy?.cost.map { String(format: "%.5f €", $0) } ?? "—")
+            }
+            Text(monitor.energy.map { String(format: "%.0f s correlati · %@", $0.observedSeconds, $0.source) } ?? "In attesa di campioni PowerPulse e Korgis sovrapposti.")
+                .font(.caption2).foregroundColor(.secondary)
+            Text("Energia dell'intero Mac, non attribuita a Korgis.").font(.caption2).foregroundColor(.secondary)
+            Text("CPU: somma dei core logici. RAM: RSS, può includere pagine condivise. GPU globale, non attribuibile a Korgis. Presenza non equivale a inferenza attiva.")
+                .font(.caption2).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            Button("Apri archivio telemetria") { NSWorkspace.shared.open(PulseTelemetry.directory) }
+                .buttonStyle(.borderless)
+        }.padding(14).frame(width: 310)
+    }
+    private func resourceRow(_ label: String, scope: String, symbol: String, tint: Color,
+                             value: String, fraction: Double?, series: [Double?], ceiling: Double) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).foregroundColor(tint).frame(width: 17)
+                Text(label).font(.system(size: 12, weight: .semibold))
+                Text(scope).font(.caption2).foregroundColor(.secondary)
+                Spacer(minLength: 4)
+                Text(value).font(.system(size: 16, weight: .semibold, design: .monospaced))
+            }
+            HStack(spacing: 8) {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.14))
+                        if let fraction = fraction {
+                            Capsule().fill(tint).frame(width: proxy.size.width * CGFloat(max(0, min(1, fraction))))
+                        }
+                    }
+                }.frame(height: 5)
+                HStack(alignment: .bottom, spacing: 1) {
+                    ForEach(Array(series.enumerated()), id: \.offset) { entry in
+                        Rectangle().fill(entry.element == nil ? Color.clear : tint.opacity(0.8))
+                            .frame(width: 1, height: max(1, min(18, CGFloat((entry.element ?? 0) / max(1, ceiling) * 18))))
+                    }
+                }.frame(width: 120, height: 18, alignment: .trailing)
+                .accessibilityLabel("Storico " + label)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+    private func metric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundColor(.secondary)
+            Text(value).font(.system(size: 20, weight: .semibold, design: .monospaced))
+        }
+    }
+}
 private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
     private let popover = NSPopover()
     private let store = LLMPulseStore()
+    private let korgis = KorgisMonitor()
+    private var korgisItem: NSStatusItem?
+    private var openedKorgis = false
     private var statusItems: [LLMProvider: NSStatusItem] = [:]
     private var renderedKeys: [LLMProvider: String] = [:]
     private var openedProvider: LLMProvider?
@@ -784,6 +936,30 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
         store.didUpdate = { [weak self] in self?.renderStatusItems() }
         renderStatusItems()
         store.start()
+        let item = NSStatusBar.system.statusItem(withLength: 26)
+        korgisItem = item
+        item.button?.image = NSImage(systemSymbolName: "cpu", accessibilityDescription: "Korgis")
+        item.button?.image?.isTemplate = true
+        item.button?.imagePosition = .imageOnly
+        item.button?.target = self; item.button?.action = #selector(toggleKorgis(_:))
+        korgis.didUpdate = { [weak self] in
+            guard let self, let sample = self.korgis.snapshot else { return }
+            self.korgisItem?.button?.toolTip = "Korgis · " + sample.state + " · " + String(sample.count) + " processi"
+            self.korgisItem?.button?.alphaValue = sample.state == "running" ? 1 : 0.55
+        }
+        korgis.start()
+    }
+    @objc private func toggleKorgis(_ sender: NSStatusBarButton) {
+        if popover.isShown {
+            let same = openedKorgis
+            popover.close(); openedProvider = nil; openedKorgis = false
+            if same { return }
+        }
+        let controller = NSHostingController(rootView: KorgisMonitorView(monitor: korgis))
+        popover.contentViewController = controller
+        popover.contentSize = NSSize(width: 310, height: max(360, controller.view.fittingSize.height))
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        openedKorgis = true
     }
 
     private func renderStatusItems() {
@@ -828,6 +1004,8 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             openedProvider = nil
             if same { return }
         }
+        openedKorgis = false
+        popover.contentSize = NSSize(width: 364, height: 420)
         popover.contentViewController = NSHostingController(
             rootView: LLMPulsePopover(store: store, provider: provider,
                                        navigation: LLMPulsePopoverNavigation())

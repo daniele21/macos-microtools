@@ -178,6 +178,7 @@ final class ThermalPulse: NSObject {
         queue.async { [weak self] in
             guard let self = self else { return }
             let sample = self.sampler.sample()
+            PulseTelemetry.record("thermalpulse", metrics: ["cpu_celsius": sample.cpu, "gpu_celsius": sample.gpu, "fan_max_rpm": sample.fans.compactMap { $0.rpm }.max()], interval: 5)
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.inFlight = false

@@ -1265,6 +1265,7 @@ final class PortPulseApp: NSObject, NSApplicationDelegate {
                 switch outcome {
                 case .success(let found):
                     self.listeners = found
+                    PulseTelemetry.record("portpulse", metrics: ["tcp_listeners": Double(PortPulseSummary(found).total), "network_listeners": Double(PortPulseSummary(found).network)], state: "ok")
                     let added = self.diff.newNetworkListeners(found)
                     self.controller.render(found, newExposures: added, error: nil)
                     self.statusItem.button?.title = " \(PortPulseSummary(found).total)"
@@ -1273,6 +1274,7 @@ final class PortPulseApp: NSObject, NSApplicationDelegate {
                     self.statusItem.button?.toolTip =
                         "PortPulse · \(PortPulseSummary(found).total) porte TCP · \(PortPulseSummary(found).network) rete"
                 case .failure(let error):
+                    PulseTelemetry.record("portpulse", metrics: [:], state: "unavailable")
                     self.controller.render(self.listeners, newExposures: [], error: error.localizedDescription)
                     self.statusItem.button?.title = " !"
                     self.setIconState(.error)
