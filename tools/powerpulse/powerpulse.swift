@@ -247,7 +247,11 @@ final class PowerDashboard: NSViewController {
     }
 }
 final class PowerPulse: NSObject {
-    private let item = NSStatusBar.system.statusItem(withLength: 85)
+    private let item = PulseMenuBar.make()
+    static func menuLabel(_ watts: Double?) -> String {
+        guard let watts = watts else { return "— W" }
+        return watts >= 99.95 ? String(format: "%.0f W", watts) : String(format: "%.1f W", watts)
+    }
     private let popover = NSPopover()
     private let dashboard: PowerDashboard
     private let worker: PowerWorker
@@ -258,10 +262,7 @@ final class PowerPulse: NSObject {
         let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/PowerPulse/samples", isDirectory: true)
         dashboard = PowerDashboard(directory: directory); worker = PowerWorker(directory: directory)
         super.init()
-        item.button?.title = "— W"
-        item.button?.image = NSImage(systemSymbolName: "bolt", accessibilityDescription: "Potenza")
-        item.button?.imagePosition = .imageLeft
-        item.button?.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        PulseMenuBar.apply(item, symbol: "bolt", label: "— W")
         item.button?.target = self; item.button?.action = #selector(toggle)
         popover.behavior = .transient; popover.contentViewController = dashboard
         dashboard.onResize = { [weak self] in
@@ -286,8 +287,11 @@ final class PowerPulse: NSObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.inFlight = false; self.dashboard.update(p)
-                self.item.button?.title = p.reading.watts.map { String(format: "%.1f W", $0) } ?? "— W"
-                self.item.button?.toolTip = p.reading.source?.description ?? "Sensore non disponibile"
+                let label = PowerPulse.menuLabel(p.reading.watts)
+                PulseMenuBar.apply(self.item, symbol: "bolt", label: label)
+                let exact = p.reading.watts.map { String(format: "%.1f W", $0) } ?? "— W"
+                self.item.button?.toolTip = exact + " · " + (p.reading.source?.description ?? "Sensore non disponibile")
+                self.item.button?.setAccessibilityLabel("PowerPulse · " + exact)
                 if self.popover.isShown { self.popover.contentSize = self.dashboard.view.fittingSize }
             }
         }
@@ -295,6 +299,10 @@ final class PowerPulse: NSObject {
 }
 
 #if POWERPULSE_TEST
+assert(PowerPulse.menuLabel(9.5) == "9.5 W")
+assert(PowerPulse.menuLabel(99.9) == "99.9 W")
+assert(PowerPulse.menuLabel(1000) == "1000 W")
+assert(PowerPulse.menuLabel(nil) == "— W")
 let session = UUID()
 let now = Date()
 func reading(_ offset: Double, _ value: Double?, _ source: PowerSource? = .board, session id: UUID = session) -> PowerReading {
@@ -338,6 +346,45 @@ assert(abs(costs.aggregate(count: 7)!.wattHours - 0.05) < 0.000001)
 assert(abs(costs.aggregate(count: 30)!.wattHours - 0.1) < 0.000001)
 assert(monthArchive.costHistory(now: start, source: .dcInput).aggregate(count: 30) == nil)
 assert(abs(pricing.projected(costs.aggregate(count: 7), days: 30)! - 9.3312) < 0.000001)
+let menuCases: [(String, [String], CGFloat)] = [
+    ("bolt", ["99.9 W", "1000 W", "— W", "9.5 W"], 85),
+    ("thermometer.medium", ["125°C", "9°C", "—"], 76),
+    ("server.rack", ["4/4", "—/4", "99+", ""], 70),
+    ("message", ["99+", "–", "0"], 56)
+]
+for (symbol, labels, oldWidth) in menuCases {
+    let width = PulseMenuBar.width(labels)
+    assert(width < oldWidth)
+    for label in labels {
+        assert(PulseMenuBar.width([label]) <= width)
+        let glyph = PulseMenuBar.image(symbol: symbol, label: label, width: width)
+        assert(glyph.isTemplate && glyph.size.width == width - 2 * PulseMenuBar.side)
+    }
+}
+assert(PulseMenuBar.width(["9.5 W"]) < PulseMenuBar.width(["1000 W"]))
+assert(PulseMenuBar.width([""]) < PulseMenuBar.width(["4/4"]))
+for symbol in ["sun.max.fill", "terminal", "checkmark.circle.fill"] {
+    guard let icon = PulseMenuBar.symbol(symbol, pointSize: 14) else { fatalError("Missing symbol") }
+    assert(PulseMenuBar.iconOnlyWidth(icon) == ceil(icon.size.width) + 2 * PulseMenuBar.side)
+}
+let tightTitle = PulseMenuBar.text("9.5 W")
+assert(PulseMenuBar.nativeWidth([tightTitle]) == ceil(tightTitle.size().width) + 2 * PulseMenuBar.side)
+// Exercise the real status-item API, not only the sizing helper.
+let menuContractItem = PulseMenuBar.make()
+PulseMenuBar.apply(menuContractItem, symbol: "bolt", label: "1000 W")
+let wideMenuLength = menuContractItem.length
+PulseMenuBar.apply(menuContractItem, symbol: "bolt", label: "9.5 W")
+assert(menuContractItem.length == PulseMenuBar.width(["9.5 W"]))
+assert(menuContractItem.length < wideMenuLength)
+let coloredMenuTitle = NSAttributedString(string: "16% 4% 80%", attributes: [
+    .font: PulseMenuBar.font, .foregroundColor: NSColor.systemOrange
+])
+PulseMenuBar.applyNativeTitle(menuContractItem, coloredMenuTitle)
+assert(menuContractItem.length == PulseMenuBar.nativeWidth([coloredMenuTitle]))
+let contractIcon = NSImage(size: NSSize(width: 17, height: 17))
+PulseMenuBar.applyIcon(menuContractItem, image: contractIcon)
+assert(menuContractItem.length == PulseMenuBar.iconOnlyWidth(contractIcon))
+NSStatusBar.system.removeStatusItem(menuContractItem)
 let probe = PowerDashboard(directory: tmp)
 probe.update(PowerPresentation(reading: sampleB, today: reopened.aggregate(day: reopened.dayKey(start), source: .board), recent: reopened.recent(now: sampleB.time, seconds: 3600, source: .board), history: "2026-01-01   0.05 Wh", error: nil, costs: costs))
 assert(abs(probe.view.fittingSize.width - 390) < 1)
