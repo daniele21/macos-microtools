@@ -1,0 +1,23 @@
+name: LinkedInPulse macOS validation
+on:
+  pull_request:
+    paths:
+      - 'tools/linkedinpulse/**'
+      - 'Makefile'
+      - '.github/workflows/linkedinpulse.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/linkedinpulse/**'
+      - 'Makefile'
+      - '.github/workflows/linkedinpulse.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core tests and native bundle
+        run: make test-linkedinpulse
