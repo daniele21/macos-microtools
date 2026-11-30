@@ -9,11 +9,15 @@ failed=0
 ids=()
 for path in "${files[@]}"; do
     [[ "$path" == "$shared" ]] && continue
-    if grep -nE '\.statusItem[[:space:]]*\([[:space:]]*withLength|PulseMenuBar\.(make|resize)\([^)]*width:[[:space:]]*[0-9]' "$path"; then
+    if grep -nE '\.statusItem[[:space:]]*\(|PulseMenuBar\.(resize|applyImage|makeIcon)[[:space:]]*\(|PulseMenuBar\.make[[:space:]]*\([[:space:]]*[^[:space:])]|(status|statusItem|item)\.length[[:space:]]*=' "$path"; then
         echo "ERROR: $path bypasses the shared menu-bar width policy." >&2
         failed=1
     fi
-    if grep -qE 'PulseMenuBar\.make(Icon)?\(' "$path"; then
+    if grep -qE 'PulseMenuBar\.make[[:space:]]*\(' "$path"; then
+        if ! grep -qE 'PulseMenuBar\.apply(Icon|Mixed|NativeTitle)?[[:space:]]*\(' "$path"; then
+            echo "ERROR: $path creates a menu item but does not use a content-fitting renderer." >&2
+            failed=1
+        fi
         id="${path#tools/}"; id="${id%%/*}"
         case " ${ids[*]-} " in *" $id "*) ;; *) ids+=("$id");; esac
     fi
