@@ -1,0 +1,23 @@
+name: WhatsPulse macOS validation
+on:
+  pull_request:
+    paths:
+      - 'tools/whatspulse/**'
+      - 'Makefile'
+      - '.github/workflows/whatspulse.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/whatspulse/**'
+      - 'Makefile'
+      - '.github/workflows/whatspulse.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native bundle, self-tests and login-agent checks
+        run: make test-whatspulse
