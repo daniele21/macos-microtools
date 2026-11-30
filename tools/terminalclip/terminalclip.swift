@@ -219,7 +219,7 @@ private final class OpaqueClipPanel: NSView {
 }
 
 final class TerminalClipApp: NSObject {
-    private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let status = NSStatusBar.system.statusItem(withLength: 24)
     private let popover = NSPopover()
     private var hotkey: EventHotKeyRef?
     private var hotkeyHandler: EventHandlerRef?
@@ -232,7 +232,9 @@ final class TerminalClipApp: NSObject {
     override init() {
         super.init()
         let button = status.button
-        button?.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "TerminalClip")
+        button?.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "TerminalClip")?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+        button?.imagePosition = .imageOnly
+        button?.imageScaling = .scaleNone
         button?.toolTip = "TerminalClip · ⌘⌥C per copiare l'output"
         button?.target = self
         button?.action = #selector(togglePopover)
@@ -540,7 +542,7 @@ final class TerminalClipApp: NSObject {
             accessibilityDescription: message)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self = self, self.feedbackSequence == sequence else { return }
-            self.status.button?.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "TerminalClip")
+            self.status.button?.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "TerminalClip")?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         }
     }
     deinit {
