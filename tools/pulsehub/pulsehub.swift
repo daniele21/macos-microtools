@@ -16,7 +16,7 @@ final class ToolManager {
     let fm = FileManager.default
 
     @discardableResult
-    func command(_ executable: String, _ args: [String], directory: URL? = nil) throws -> String {
+    func command(_ executable: String, _ args: [String], directory: URL? = nil, input: Data? = nil) throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: executable)
         p.arguments = args
@@ -30,7 +30,14 @@ final class ToolManager {
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
-        p.standardInput = FileHandle.nullDevice
+        let inputPipe = input == nil ? nil : Pipe()
+        p.standardInput = inputPipe.map { $0 as Any } ?? FileHandle.nullDevice
+        // Tiny, validated input only; close before launching so even sudo
+        // failure cannot cause a write to a pipe without readers.
+        if let input = input, let inputPipe = inputPipe {
+            inputPipe.fileHandleForWriting.write(input)
+            inputPipe.fileHandleForWriting.closeFile()
+        }
         try p.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
@@ -174,6 +181,39 @@ final class HubModel: ObservableObject {
     @Published var root: URL
     @Published var statuses: [String: ToolStatus] = [:]
     @Published var ledPolicy: String?
+    @Published var ledSchedule: String?
+    private func readLEDSchedule() -> String? {
+        guard FileManager.default.isExecutableFile(atPath: Self.ledHelper),
+              let raw = try? manager.command(Self.ledHelper, ["led-schedule-info"]) else { return nil }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fields = value.split(separator: " ").map(String.init)
+        guard fields.count == 2, Self.validLEDTime(fields[0]), Self.validLEDTime(fields[1]), fields[0] != fields[1] else { return nil }
+        return value
+    }
+    static func validLEDTime(_ text: String) -> Bool {
+        let b = Array(text.utf8)
+        guard b.count == 5, b[2] == 58, [b[0], b[1], b[3], b[4]].allSatisfy({ (48...57).contains($0) }) else { return false }
+        return Int(b[0]-48)*10 + Int(b[1]-48) < 24 && Int(b[3]-48)*10 + Int(b[4]-48) < 60
+    }
+    func saveLEDSchedule(start: String, end: String) {
+        guard busy == nil, ledSchedule != nil, Self.validLEDTime(start), Self.validLEDTime(end), start != end else { return }
+        busy = "ledpulse"; failed = false; log = ""; message = "LEDPulse · Saving schedule…"
+        queue.async {
+            let result = Result {
+                try self.manager.command("/usr/bin/sudo", ["-n", Self.ledHelper, "led-schedule"],
+                                         input: Data("\(start) \(end)\n".utf8))
+            }
+            let schedule = self.readLEDSchedule()
+            DispatchQueue.main.async {
+                self.busy = nil; self.ledSchedule = schedule
+                switch result {
+                case .success(let output): self.message = "LEDPulse · schedule saved"; self.log = output
+                case .failure(let error): self.failed = true; self.message = "LEDPulse · schedule failed"; self.log = error.localizedDescription
+                }
+                self.refresh()
+            }
+        }
+    }
     static let ledHelper = "/Library/PrivilegedHelperTools/com.daniele.ledpulse"
     private static func readLEDPolicy() -> String? {
         guard FileManager.default.isExecutableFile(atPath: ledHelper),
@@ -274,10 +314,12 @@ final class HubModel: ObservableObject {
         queue.async {
             let result = Result { try self.snapshot(tools, revisions: revisions) }
             let policy = Self.readLEDPolicy()
+            let schedule = policy == nil ? nil : self.readLEDSchedule()
             DispatchQueue.main.async {
                 self.scanning = false
                 guard self.busy == nil else { return }
                 self.ledPolicy = policy
+                self.ledSchedule = schedule
                 switch result {
                 case .success(let states): self.statuses = states
                 case .failure(let error): self.failed = true; self.message = error.localizedDescription
@@ -361,6 +403,8 @@ final class HubModel: ObservableObject {
 
 struct HubView: View {
     @ObservedObject var model: HubModel
+    @State private var ledStart = "22:00"
+    @State private var ledEnd = "07:00"
     @Environment(\.colorScheme) var scheme
     var dark: Bool { scheme == .dark }
     let filters = ["All tools", "Installed", "Running", "Available", "Updates"]
@@ -505,14 +549,34 @@ struct HubView: View {
             Text("Mac mini front status light").font(.system(size: 12)).foregroundColor(.secondary)
             Divider()
             if let mode = model.ledPolicy {
-                Text("Configured mode: \(mode.capitalized)").font(.caption).foregroundColor(.secondary)
+                Text("Configured mode: \(mode == "night" ? "Schedule" : mode.capitalized)").font(.caption).foregroundColor(.secondary)
                 HStack(spacing: 5) {
                     ForEach(["auto", "on", "off", "night"], id: \.self) { value in
-                        Button(value.capitalized) { model.setLEDMode(value) }
+                        Button(value == "night" ? "Schedule" : value.capitalized) { model.setLEDMode(value) }
                             .buttonStyle(.bordered).disabled(model.busy != nil || mode == value)
                     }
                 }
-                Text("Night: 22:00–07:00 · boot restore (best effort)").font(.caption2).foregroundColor(.secondary)
+                if let saved = model.ledSchedule {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Off at").font(.caption2).foregroundColor(.secondary)
+                            TextField("HH:mm", text: $ledStart).textFieldStyle(.roundedBorder)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Restore at").font(.caption2).foregroundColor(.secondary)
+                            TextField("HH:mm", text: $ledEnd).textFieldStyle(.roundedBorder)
+                        }
+                        Button("Save") { model.saveLEDSchedule(start: ledStart, end: ledEnd) }
+                            .buttonStyle(.bordered)
+                            .disabled(model.busy != nil || !HubModel.validLEDTime(ledStart) ||
+                                      !HubModel.validLEDTime(ledEnd) || ledStart == ledEnd ||
+                                      saved == "\(ledStart) \(ledEnd)")
+                    }
+                    Text("Daily · local time · enable Schedule to apply").font(.caption2).foregroundColor(.secondary)
+                } else {
+                    Text("Fixed 22:00–07:00 · update LEDPulse helper to edit hours.")
+                        .font(.caption2).foregroundColor(.secondary)
+                }
             } else {
                 Text("Run once in the trusted LEDPulse checkout:").font(.caption).foregroundColor(.secondary)
                 Text("make -C tools/ledpulse install-helper").font(.system(size: 10, design: .monospaced))
@@ -523,6 +587,12 @@ struct HubView: View {
                 }.buttonStyle(.bordered)
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).modifier(BrandPanel(dark: dark))
+            .onAppear { loadLEDHours(model.ledSchedule) }
+            .onChange(of: model.ledSchedule) { loadLEDHours($0) }
+    }
+    private func loadLEDHours(_ raw: String?) {
+        guard let fields = raw?.split(separator: " "), fields.count == 2 else { return }
+        ledStart = String(fields[0]); ledEnd = String(fields[1])
     }
 
     func toolCard(_ tool: ToolSpec) -> some View {
