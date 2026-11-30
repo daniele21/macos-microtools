@@ -116,7 +116,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     private let messages = URL(string: "https://www.linkedin.com/messaging/")!
     private let network = URL(string: "https://www.linkedin.com/mynetwork/")!
     private let defaults = UserDefaults.standard
-    private let statusItem = PulseMenuBar.makeIcon()
+    private let statusItem = PulseMenuBar.make()
     private let popover = NSPopover()
     private let dot = BadgeDot(frame: NSRect(x: 0, y: 0, width: 7, height: 7))
     private let info = NSTextField(labelWithString: "Connecting…")
@@ -159,9 +159,9 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
 
     private func configureStatus() {
         guard let button = statusItem.button else { return }
-        let image = NSImage(size: NSSize(width: 19, height: 19), flipped: false) { rect in
+        let image = NSImage(size: NSSize(width: 17, height: 17), flipped: false) { rect in
             NSColor.black.setFill()
-            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 2, dy: 2), xRadius: 2, yRadius: 2)
+            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 2, yRadius: 2)
             path.fill()
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current?.cgContext.setBlendMode(.clear)
@@ -174,7 +174,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
             return true
         }
         image.isTemplate = true
-        PulseMenuBar.applyImage(button, image)
+        PulseMenuBar.applyIcon(statusItem, image: image)
         button.target = self
         button.action = #selector(togglePopover)
         dot.translatesAutoresizingMaskIntoConstraints = false
