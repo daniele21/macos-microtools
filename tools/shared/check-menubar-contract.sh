@@ -1,0 +1,48 @@
+#!/bin/bash
+# Every menu-bar tool must use the shared design system and compile its source.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+shared=tools/shared/PulseUI.swift
+files=()
+while IFS= read -r path; do files+=("$path"); done < <(git ls-files 'tools/*.swift')
+failed=0
+ids=()
+for path in "${files[@]}"; do
+    [[ "$path" == "$shared" ]] && continue
+    if grep -nE '\.statusItem[[:space:]]*\(|PulseMenuBar\.(resize|applyImage|makeIcon)[[:space:]]*\(|PulseMenuBar\.make[[:space:]]*\([[:space:]]*[^[:space:])]|(status|statusItem|item)\.length[[:space:]]*=' "$path"; then
+        echo "ERROR: $path bypasses the shared menu-bar width policy." >&2
+        failed=1
+    fi
+    if grep -qE 'PulseMenuBar\.make[[:space:]]*\(' "$path"; then
+        if ! grep -qE 'PulseMenuBar\.apply(Icon|Mixed|NativeTitle)?[[:space:]]*\(' "$path"; then
+            echo "ERROR: $path creates a menu item but does not use a content-fitting renderer." >&2
+            failed=1
+        fi
+        id="${path#tools/}"; id="${id%%/*}"
+        case " ${ids[*]-} " in *" $id "*) ;; *) ids+=("$id");; esac
+    fi
+done
+expected=(displaypulse linkedinpulse llmpulse menumeter portpulse powerpulse runnerpulse terminalclip thermalpulse whatspulse)
+for id in "${expected[@]}"; do
+    case " ${ids[*]-} " in *" $id "*) ;; *) echo "ERROR: $id missing shared menu renderer" >&2; failed=1 ;; esac
+done
+for id in "${ids[@]}"; do
+    target="build-$id"
+    [[ "$id" != terminalclip ]] || target=bin/TerminalClip.app/Contents/MacOS/TerminalClip
+    if ! plan="$(make -n -B "$target" 2>&1)"; then
+        echo "ERROR: $target has no usable build recipe" >&2; failed=1; continue
+    fi
+    if ! grep -Fq "$shared" <<< "$plan"; then
+        echo "ERROR: $target does not compile $shared" >&2; failed=1
+    fi
+done
+[[ "$failed" == 0 ]] || exit 1
+echo "Shared menu-bar contract verified for ${#ids[@]} tools: ${ids[*]}"
+if [[ "${1:-}" == "--build" ]]; then
+    [[ "$(uname -s)" == Darwin ]] || { echo "Native builds require macOS" >&2; exit 1; }
+    for id in "${ids[@]}"; do
+        target="build-$id"
+        [[ "$id" != terminalclip ]] || target=bin/TerminalClip.app/Contents/MacOS/TerminalClip
+        make "$target"
+    done
+fi

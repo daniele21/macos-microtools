@@ -425,7 +425,7 @@ private final class BrightnessController: NSViewController {
 }
 
 private final class DisplayPulseApp: NSObject, NSApplicationDelegate {
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let item = PulseMenuBar.make()
     private let popover = NSPopover()
     private let controller = BrightnessController()
 
@@ -437,9 +437,8 @@ private final class DisplayPulseApp: NSObject, NSApplicationDelegate {
             self?.item.button?.toolTip = "DisplayPulse · \(percentage)%"
         }
         if let button = item.button {
-            let icon = NSImage(systemSymbolName: "sun.max.fill", accessibilityDescription: "DisplayPulse")
-            icon?.isTemplate = true
-            button.image = icon
+            PulseMenuBar.applyIcon(item, symbol: "sun.max.fill")
+            button.setAccessibilityLabel("DisplayPulse")
             button.action = #selector(togglePopover)
             button.target = self
             button.toolTip = "DisplayPulse"
