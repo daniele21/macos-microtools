@@ -138,8 +138,7 @@ final class ThermalDashboard: NSViewController {
 }
 
 final class ThermalPulse: NSObject {
-    private static let menuWidth = PulseMenuBar.width(["125°C", "—"])
-    private let item = PulseMenuBar.make(width: ThermalPulse.menuWidth)
+    private let item = PulseMenuBar.make()
     private let popover = NSPopover()
     private let dashboard = ThermalDashboard()
     private let queue = DispatchQueue(label: "thermalpulse.smc", qos: .utility)
