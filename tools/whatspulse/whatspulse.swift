@@ -357,19 +357,15 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
 
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    private static let menuWidth = PulseMenuGlyph.width(["99+", "–"])
     private var item: NSStatusItem!
     private let popover = NSPopover()
     private let controller = WhatsPulseViewController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item = NSStatusBar.system.statusItem(withLength: 56)
+        item = NSStatusBar.system.statusItem(withLength: Self.menuWidth)
         if let button = item.button {
-            let image = NSImage(systemSymbolName: "message", accessibilityDescription: "WhatsPulse")
-            image?.isTemplate = true
-            button.image = image
-            button.imagePosition = .imageLeft
-            button.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-            button.title = "–"
+            PulseMenuGlyph.apply(button, symbol: "message", label: "–", width: Self.menuWidth)
             button.toolTip = "WhatsPulse — WhatsApp Web"
             button.target = self
             button.action = #selector(toggle)
@@ -379,7 +375,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
         UNUserNotificationCenter.current().delegate = self
         controller.onUnread = { [weak self] count in
             guard let button = self?.item.button else { return }
-            button.title = UnreadSignal.badge(count)
+            PulseMenuGlyph.apply(button, symbol: "message", label: UnreadSignal.badge(count), width: Self.menuWidth)
             button.toolTip = count.map { "WhatsPulse — unread indicator: \($0)" } ?? "WhatsPulse — unread status unavailable"
             button.setAccessibilityLabel(button.toolTip ?? "WhatsPulse")
         }
