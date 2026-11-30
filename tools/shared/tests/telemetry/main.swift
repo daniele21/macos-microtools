@@ -30,3 +30,23 @@ do {
     fatalError("invalid source accepted")
 } catch {}
 print("PulseTelemetry archive and Korgis process matching tests passed")
+
+let now = Date(timeIntervalSince1970: 1_800_000_000)
+func power(_ offset: Double, session: String = "test", state: String = "PSTR") -> PulseTelemetryRecord {
+    PulseTelemetryRecord(schema: 1, timestamp: now.addingTimeInterval(offset), source: "powerpulse",
+        metrics: ["watts": 36, "uptime_seconds": 100 + offset, "tariff_eur_per_kwh": 0.30, "calibration": 1],
+        state: state, session: session)
+}
+func process(_ offset: Double, state: String = "running") -> PulseTelemetryRecord {
+    PulseTelemetryRecord(schema: 1, timestamp: now.addingTimeInterval(offset), source: "llmpulse-korgis", metrics: [:], state: state)
+}
+let energy = KorgisEnergyCorrelation.calculate(power: [power(0), power(5), power(10)], process: [process(2), process(7), process(12)])!
+assert(abs(energy.wattHours - 0.08) < 0.000001 && energy.observedSeconds == 8)
+assert(abs(energy.cost! - 0.000024) < 0.000001)
+assert(KorgisEnergyCorrelation.calculate(power: [power(0), power(5, session: "restart")], process: [process(0), process(5)]) == nil)
+assert(KorgisEnergyCorrelation.calculate(power: [power(0), power(30)], process: [process(0), process(5)]) == nil)
+assert(KorgisEnergyCorrelation.calculate(power: [power(0), power(5)], process: [process(0), process(5, state: "offline")]) == nil)
+try PulseTelemetry.append(power(0), root: root)
+try PulseTelemetry.append(power(5), root: root)
+assert(PulseTelemetry.recent("powerpulse", since: now, now: now.addingTimeInterval(10), root: root).count == 2)
+print("Power correlation and bounded archive reader tests passed")
