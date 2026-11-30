@@ -9,7 +9,7 @@ all: build
 bin:
 	mkdir -p bin
 
-bin/menumeter-combined.swift: tools/shared/PulseUI.swift tools/menumeter/menumeter.swift | bin
+bin/menumeter-combined.swift: tools/shared/PulseTelemetry.swift tools/shared/PulseUI.swift tools/menumeter/menumeter.swift | bin
 	cat $^ > $@
 
 bin/menumeter: bin/menumeter-combined.swift | bin
@@ -93,9 +93,9 @@ clean:
 	rm -rf bin
 
 # RunnerPulse: native AppKit + SwiftUI menu bar utility.
-bin/RunnerPulse.app/Contents/MacOS/RunnerPulse: tools/runnerpulse/runnerpulse.swift tools/runnerpulse/Info.plist | bin
+bin/RunnerPulse.app/Contents/MacOS/RunnerPulse: tools/shared/PulseTelemetry.swift tools/runnerpulse/runnerpulse.swift tools/runnerpulse/Info.plist | bin
 	mkdir -p bin/RunnerPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Security tools/runnerpulse/runnerpulse.swift -o bin/RunnerPulse.app/Contents/MacOS/RunnerPulse
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Security tools/shared/PulseTelemetry.swift tools/runnerpulse/runnerpulse.swift -o bin/RunnerPulse.app/Contents/MacOS/RunnerPulse
 	cp tools/runnerpulse/Info.plist bin/RunnerPulse.app/Contents/Info.plist
 	-codesign --force --sign - bin/RunnerPulse.app
 
@@ -260,7 +260,7 @@ uninstall: uninstall-portpulse
 # LLMPulse: native Swift macOS menu bar; native vendor CLI adapters; no SDKs.
 .PHONY: build-llmpulse test-llmpulse install-llmpulse refresh-llmpulse uninstall-llmpulse
 
-LLMPULSE_SOURCES = tools/llmpulse/QuotaCore.swift tools/llmpulse/QuotaPresentation.swift tools/llmpulse/QuotaRuntime.swift tools/llmpulse/ClaudeStatusLineManager.swift tools/llmpulse/llmpulse.swift
+LLMPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/llmpulse/KorgisProcessCore.swift tools/llmpulse/QuotaCore.swift tools/llmpulse/QuotaPresentation.swift tools/llmpulse/QuotaRuntime.swift tools/llmpulse/ClaudeStatusLineManager.swift tools/llmpulse/llmpulse.swift
 
 # Match LSMinimumSystemVersion in tools/llmpulse/Info.plist; do not rely on
 # the SDK/compiler default (e.g. a newer local Xcode can emit a macOS 26 binary).
@@ -444,7 +444,7 @@ status-whatspulse-login:
 
 # ThermalPulse is independently installable via the standard PulseHub contract.
 .PHONY: build-thermalpulse test-thermalpulse install-thermalpulse refresh-thermalpulse uninstall-thermalpulse enable-thermalpulse-login disable-thermalpulse-login status-thermalpulse-login
-THERMALPULSE_SOURCES = tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/thermalpulse/thermalpulse.swift
+THERMALPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/thermalpulse/thermalpulse.swift
 
 bin/thermalpulse-combined.swift: $(THERMALPULSE_SOURCES) | bin
 	cat $^ > $@
@@ -489,7 +489,7 @@ uninstall-thermalpulse: disable-thermalpulse-login
 
 # PowerPulse is independently installable via the standard PulseHub contract.
 .PHONY: build-powerpulse test-powerpulse install-powerpulse refresh-powerpulse uninstall-powerpulse enable-powerpulse-login disable-powerpulse-login status-powerpulse-login
-POWERPULSE_SOURCES = tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/powerpulse/PowerCore.swift tools/powerpulse/powerpulse.swift
+POWERPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/powerpulse/PowerCore.swift tools/powerpulse/powerpulse.swift
 
 bin/powerpulse-combined.swift: $(POWERPULSE_SOURCES) | bin
 	cat $^ > $@
