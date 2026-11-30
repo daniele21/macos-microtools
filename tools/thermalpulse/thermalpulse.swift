@@ -138,8 +138,8 @@ final class ThermalDashboard: NSViewController {
 }
 
 final class ThermalPulse: NSObject {
-    private static let menuWidth = PulseMenuGlyph.width(["125°C", "—"])
-    private let item = NSStatusBar.system.statusItem(withLength: ThermalPulse.menuWidth)
+    private static let menuWidth = PulseMenuBar.width(["125°C", "—"])
+    private let item = PulseMenuBar.make(width: ThermalPulse.menuWidth)
     private let popover = NSPopover()
     private let dashboard = ThermalDashboard()
     private let queue = DispatchQueue(label: "thermalpulse.smc", qos: .utility)
@@ -150,7 +150,7 @@ final class ThermalPulse: NSObject {
 
     override init() {
         super.init()
-        PulseMenuGlyph.apply(item.button, symbol: "thermometer.medium", label: "—", width: Self.menuWidth)
+        PulseMenuBar.apply(item.button, symbol: "thermometer.medium", label: "—", width: Self.menuWidth)
         item.button?.target = self; item.button?.action = #selector(toggle)
         popover.behavior = .transient; popover.contentViewController = dashboard
         dashboard.onResize = { [weak self] in
@@ -181,7 +181,7 @@ final class ThermalPulse: NSObject {
                 self.inFlight = false
                 self.dashboard.update(sample)
                 let label = ThermalSnapshot.temperature([sample.cpu, sample.gpu].compactMap { $0 }.max()).replacingOccurrences(of: " °C", with: "°C")
-                PulseMenuGlyph.apply(self.item.button, symbol: "thermometer.medium", label: label, width: ThermalPulse.menuWidth)
+                PulseMenuBar.apply(self.item.button, symbol: "thermometer.medium", label: label, width: ThermalPulse.menuWidth)
                 self.item.button?.setAccessibilityLabel("ThermalPulse · " + label)
                 self.item.button?.toolTip = "ThermalPulse · massimo CPU/GPU rilevato"
                 if self.popover.isShown { self.popover.contentSize = self.dashboard.view.fittingSize }
