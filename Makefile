@@ -415,6 +415,7 @@ test-whatspulse: build-whatspulse
 	@test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/WhatsPulse.app/Contents/Info.plist)" = "true"
 	bin/WhatsPulse.app/Contents/MacOS/WhatsPulse --self-test
 	@/bin/bash -n tools/whatspulse/login-item.sh
+	@/bin/bash -n tools/whatspulse/start.sh
 	@/bin/bash tools/whatspulse/login-item.sh self-test
 
 install-whatspulse: build-whatspulse
@@ -433,12 +434,7 @@ install-whatspulse: build-whatspulse
 refresh-whatspulse:
 	$(MAKE) -B build-whatspulse
 	$(MAKE) install-whatspulse
-	@/usr/bin/open "$(HOME)/.local/opt/WhatsPulse.app"
-	@for attempt in 1 2 3 4 5 6 7 8 9 10; do \
-		if /usr/bin/pgrep -u "$$(/usr/bin/id -u)" -x WhatsPulse >/dev/null 2>&1; then echo "WhatsPulse running"; exit 0; fi; \
-		sleep 1; \
-	done; \
-	echo "WhatsPulse installed but process not detected after one launch." >&2; exit 1
+	@/bin/bash tools/whatspulse/start.sh "$(HOME)/.local/opt/WhatsPulse.app"
 
 uninstall-whatspulse:
 	@/bin/bash tools/whatspulse/login-item.sh disable
