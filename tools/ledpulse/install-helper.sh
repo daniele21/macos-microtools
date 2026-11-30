@@ -38,7 +38,7 @@ cleanup() {
 trap cleanup EXIT
 # Only exact, fixed LED mode commands. No shells, wildcards, arbitrary keys,
 # configuration paths, environment preservation or generic command execution.
-printf '%s ALL=(root) NOPASSWD: %s led-set auto, %s led-set on, %s led-set off, %s led-set night\n' "$user" "$helper" "$helper" "$helper" "$helper" > "$tmp/rule"
+printf '%s ALL=(root) NOPASSWD: %s led-set auto, %s led-set on, %s led-set off, %s led-set night, %s led-schedule\n' "$user" "$helper" "$helper" "$helper" "$helper" "$helper" > "$tmp/rule"
 chmod 0440 "$tmp/rule"
 /usr/sbin/visudo -cf "$tmp/rule"
 /usr/bin/install -o root -g wheel -m 0755 "$src" "$helper"
@@ -46,6 +46,7 @@ chmod 0440 "$tmp/rule"
 "$helper" led-status
 /usr/bin/install -d -o root -g wheel -m 0755 "$state"
 printf 'auto\n' > "$state/mode"
+printf '22:00 07:00\n' > "$state/schedule"
 cat > "$tmp/plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Explicit administrator action; replace only the protected executable.
+# Explicit administrator action; upgrade executable and exact-command authorization.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
@@ -23,11 +23,15 @@ done
 tmp=$(/usr/bin/mktemp -d "$base/.ledpulse-upgrade.XXXXXX")
 stopped=0
 replaced=0
+rule_replaced=0
 cleanup() {
   result=$?
   trap - EXIT
   if [[ $result != 0 && $stopped == 1 ]]; then
     /bin/launchctl bootout system/com.daniele.ledpulse 2>/dev/null || true
+    if [[ $rule_replaced == 1 ]]; then
+      /usr/bin/install -o root -g wheel -m 0440 "$tmp/old-rule" "$rule" || echo "Authorization rollback failed" >&2
+    fi
     if [[ $replaced == 1 ]]; then
       if ! /bin/mv -f "$tmp/old" "$helper"; then
         echo "Rollback failed. Backup retained at $tmp/old" >&2
@@ -40,6 +44,17 @@ cleanup() {
   exit "$result"
 }
 trap cleanup EXIT
+# Preserve the original authorized account; refuse hand-edited rules.
+user=$(/usr/bin/awk 'NR==1 {print $1}' "$rule")
+[[ "$user" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ && "$user" != root ]] || exit 1
+printf '%s ALL=(root) NOPASSWD: %s led-set auto, %s led-set on, %s led-set off, %s led-set night\n' "$user" "$helper" "$helper" "$helper" "$helper" > "$tmp/legacy-rule"
+printf '%s ALL=(root) NOPASSWD: %s led-set auto, %s led-set on, %s led-set off, %s led-set night, %s led-schedule\n' "$user" "$helper" "$helper" "$helper" "$helper" "$helper" > "$tmp/new-rule"
+if ! /usr/bin/cmp -s "$rule" "$tmp/legacy-rule" && ! /usr/bin/cmp -s "$rule" "$tmp/new-rule"; then
+  echo "Unexpected sudoers rule; refusing to change authorization." >&2; exit 1
+fi
+/usr/bin/install -o root -g wheel -m 0440 "$rule" "$tmp/old-rule"
+chmod 0440 "$tmp/new-rule"
+/usr/sbin/visudo -cf "$tmp/new-rule"
 /usr/bin/install -o root -g wheel -m 0755 "$src" "$tmp/new"
 "$tmp/new" self-test
 "$tmp/new" led-status
@@ -50,6 +65,10 @@ fi
 stopped=1
 /bin/mv -f "$tmp/new" "$helper"
 replaced=1
+/usr/bin/install -o root -g wheel -m 0440 "$tmp/new-rule" "$rule"
+rule_replaced=1
+/usr/sbin/visudo -c
+/usr/bin/sudo -u "$user" /usr/bin/sudo -n -l "$helper" led-schedule >/dev/null
 /bin/launchctl bootstrap system "$plist"
-echo "LEDPulse helper upgraded; existing authorization and policy preserved."
+echo "LEDPulse helper upgraded; existing account and policy preserved; schedule command authorized."
 "$helper" led-policy

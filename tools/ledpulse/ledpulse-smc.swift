@@ -49,10 +49,16 @@ func selfTest() throws {
     #if LEDPULSE_EXPERIMENT
     try ledSelfTest()
     #if os(macOS)
-    try require(LEDMode.night.action(hour: 21) == .restore, "Before night")
-    try require(LEDMode.night.action(hour: 22) == .off, "Night start")
-    try require(LEDMode.night.action(hour: 6) == .off, "Night end")
-    try require(LEDMode.night.action(hour: 7) == .restore, "Day start")
+    let night = LEDSchedule.standard
+    try require(!night.contains(21 * 60 + 59), "Before night")
+    try require(night.contains(22 * 60), "Night start")
+    try require(night.contains(6 * 60 + 59), "Night end")
+    try require(!night.contains(7 * 60), "Day start")
+    let day = try LEDSchedule.parse("09:15 17:45")
+    try require(day.contains(555) && !day.contains(1065) && !day.contains(0), "Same-day minute boundaries")
+    for invalid in ["24:00 07:00", "12:60 07:00", "07:00 07:00", "7:00 08:00", "01:00 02:00 extra"] {
+        try require((try? LEDSchedule.parse(invalid)) == nil, "Reject invalid schedule")
+    }
     #endif
     #endif
     print("SMC protocol self-tests passed (mock transport; no hardware access)")
@@ -153,14 +159,43 @@ func hardwareModel() -> String { sysctlText("hw.model") ?? "unknown" }
 
 
 #if os(macOS) && LEDPULSE_EXPERIMENT
+struct LEDSchedule {
+    let start: Int
+    let end: Int
+    static let standard = LEDSchedule(start: 22 * 60, end: 7 * 60)
+    static func parse(_ raw: String) throws -> LEDSchedule {
+        let bytes = Array(raw.utf8)
+        func minute(_ offset: Int) -> Int? {
+            guard bytes[offset+2] == 58 else { return nil }
+            let digits = [bytes[offset], bytes[offset+1], bytes[offset+3], bytes[offset+4]]
+            guard digits.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            let h = Int(digits[0]-48)*10 + Int(digits[1]-48)
+            let m = Int(digits[2]-48)*10 + Int(digits[3]-48)
+            return h < 24 && m < 60 ? h*60+m : nil
+        }
+        guard bytes.count == 11, bytes[5] == 32, let a = minute(0), let b = minute(6), a != b else {
+            throw SMCError.invalid("Schedule requires distinct HH:mm HH:mm values (24-hour clock)")
+        }
+        return LEDSchedule(start: a, end: b)
+    }
+    static func format(_ minutes: Int) -> String { String(format: "%02d:%02d", minutes/60, minutes%60) }
+    var text: String { "\(Self.format(start)) \(Self.format(end))" }
+    func contains(_ minute: Int) -> Bool {
+        start < end ? minute >= start && minute < end : minute >= start || minute < end
+    }
+    static func localMinute() -> Int {
+        let c = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: Date())
+        return (c.hour ?? 0)*60 + (c.minute ?? 0)
+    }
+}
 enum LEDMode: String, CaseIterable {
     case auto, on, off, night
-    func action(hour: Int) -> LEDAction {
+    func action(minute: Int, schedule: LEDSchedule) -> LEDAction {
         switch self {
         case .auto: return .restore
         case .on: return .on
         case .off: return .off
-        case .night: return hour >= 22 || hour < 7 ? .off : .restore
+        case .night: return schedule.contains(minute) ? .off : .restore
         }
     }
 }
@@ -169,6 +204,37 @@ struct LEDPolicy {
     static let directory = URL(fileURLWithPath: "/private/var/db/com.daniele.ledpulse", isDirectory: true)
     static let modeURL = directory.appendingPathComponent("mode")
     static let appliedURL = directory.appendingPathComponent("applied")
+    static let scheduleURL = directory.appendingPathComponent("schedule")
+    // Existing installations without a schedule file retain the original hours.
+    static func schedule() throws -> LEDSchedule {
+        guard FileManager.default.fileExists(atPath: scheduleURL.path) else { return .standard }
+        let raw = try String(contentsOf: scheduleURL, encoding: .utf8).trimmingCharacters(in: .newlines)
+        return try LEDSchedule.parse(raw)
+    }
+    static func setSchedule(_ desired: LEDSchedule) throws {
+        try withLock {
+            let previous = try schedule()
+            let mode = try mode()
+            let minute = LEDSchedule.localMinute()
+            let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport(ledExperiment: true)))
+            try led.verifyProfile(model: hardwareModel())
+            do {
+                if mode == .night {
+                    let action = mode.action(minute: minute, schedule: desired)
+                    try apply(action, using: led)
+                    try record(action)
+                }
+                try store(desired.text, at: scheduleURL)
+            } catch {
+                if mode == .night {
+                    try? apply(mode.action(minute: minute, schedule: previous), using: led)
+                    try? FileManager.default.removeItem(at: appliedURL)
+                }
+                throw error
+            }
+            print("LED schedule: \(desired.text) (local time); mode: \(mode.rawValue)")
+        }
+    }
     static func mode() throws -> LEDMode {
         guard FileManager.default.fileExists(atPath: modeURL.path) else { return .auto }
         let text = try String(contentsOf: modeURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -211,9 +277,10 @@ struct LEDPolicy {
     static func set(_ desired: LEDMode) throws {
         try withLock {
             let previous = try mode()
-            let hour = Calendar.current.component(.hour, from: Date())
+            let minute = LEDSchedule.localMinute()
+            let schedule = try schedule()
             let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport(ledExperiment: true)))
-            let action = desired.action(hour: hour)
+            let action = desired.action(minute: minute, schedule: schedule)
             do {
                 try apply(action, using: led)
                 // Write the marker first, then commit the desired mode.
@@ -221,7 +288,7 @@ struct LEDPolicy {
                 try store(desired.rawValue, at: modeURL)
             } catch {
                 // A failed mode change must not leave the previous policy silently overridden.
-                try? apply(previous.action(hour: hour), using: led)
+                try? apply(previous.action(minute: minute, schedule: schedule), using: led)
                 try? FileManager.default.removeItem(at: appliedURL)
                 throw error
             }
@@ -233,7 +300,7 @@ struct LEDPolicy {
             let desired = try mode()
             // Auto hands control back to Apple, not a periodic forced-on request.
             guard desired != .auto else { return }
-            let action = desired.action(hour: Calendar.current.component(.hour, from: Date()))
+            let action = desired.action(minute: LEDSchedule.localMinute(), schedule: try schedule())
             let led = LEDExperiment(smc: SMC(transport: try AppleSMCTransport(ledExperiment: true)))
             try led.verifyProfile(model: hardwareModel())
             let previous = try? String(contentsOf: appliedURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -251,10 +318,26 @@ func run() throws {
     let args = Array(CommandLine.arguments.dropFirst())
     if args == ["self-test"] { try selfTest(); return }
     if args.isEmpty || args == ["help"] || args == ["--help"] {
-        print("Usage: ledpulse-smc self-test | discover | info KEY | read KEY | led-status | led-test --confirm | led-restore --confirm | led-policy | led-set auto|on|off|night | led-tick")
+        print("Usage: ledpulse-smc self-test | discover | info KEY | read KEY | led-status | led-test --confirm | led-restore --confirm | led-policy | led-set auto|on|off|night | led-schedule-info | led-schedule (stdin: HH:mm HH:mm) | led-tick")
         return
     }
     #if os(macOS) && LEDPULSE_EXPERIMENT
+    if args == ["led-schedule-info"] {
+        print(try LEDPolicy.schedule().text)
+        return
+    }
+    if args == ["led-schedule"] {
+        guard geteuid() == 0 else { throw SMCError.invalid("Root helper required") }
+        // Exactly eleven ASCII bytes on stdin, plus one newline. No arbitrary
+        // arguments or caller-controlled filesystem paths are authorized.
+        let data = FileHandle.standardInput.readData(ofLength: 13)
+        guard data.count == 12, data.last == 10,
+              let raw = String(data: data.dropLast(), encoding: .ascii) else {
+            throw SMCError.invalid("Expected HH:mm HH:mm followed by newline")
+        }
+        try LEDPolicy.setSchedule(LEDSchedule.parse(raw))
+        return
+    }
     if args == ["led-policy"] {
         print(try LEDPolicy.mode().rawValue)
         return
