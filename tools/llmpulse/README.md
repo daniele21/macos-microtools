@@ -9,29 +9,14 @@ transcripts, conversation texts or session identifiers are written to disk.
 
 ## Progressive-disclosure menu bar
 
-LLMPulse creates three separate, fixed-width macOS status items. Choose the
-density in the gear menu of any provider popover. The setting persists across
-restarts, and updates all visible providers immediately.
+Choose four persistent menu-bar layouts in the gear settings:
 
-- **Compact (default):** icon and `12·7`, meaning 12% of the five-hour quota
-  consumed and 7% of the weekly quota consumed. The weekly number is slightly
-  smaller. Fixed width: **60 pt** per provider.
-- **Minimal:** icon and `12`, meaning 12% of the five-hour quota consumed.
-  Weekly quota remains available in the tooltip and popover. Fixed width:
-  **40 pt** per provider.
+- **Unified (default for new preferences):** one status item, provider symbol and 5h percentage for each visible provider. 106pt for three providers, 72pt for two, 38pt for one.
+- **Icon only:** one 28pt status item, with a monochrome quota-warning/critical/unavailable signal instead of fabricated aggregate percentages.
+- **Minimal:** separate 40pt indicators, 5h only.
+- **Compact:** separate 60pt indicators, 5h and weekly.
 
-With three providers visible, the total allocated widths are 180 pt and 120 pt
-respectively, compared with 288 pt previously (excluding system spacing).
-The icon and both numbers are drawn together as a native template image,
-with a one-point gap, instead of using the status button's image/title layout.
-AppKit font measurements are checked for `100·100` in native CI.
-There are no separate progress gauges, repeated percent signs or parentheses
-in the menu bar. Missing or stale values are always `—`, not fabricated
-zeros. The layout remains stable even at `100·100`. Compact is the default
-for new and existing installations without a saved density preference.
-Minimal is a manual choice; macOS does not expose a reliable free-space
-measurement for third-party status items, so widths are not changed
-automatically according to other applications.
+Grouped modes open an overview of all visible providers with 5h/weekly values and resets. Click any provider for details and use Back to return. Previously saved density preferences are preserved. Missing/stale/reset-passed quotas remain dashes, not zeros. The grouped icon considers both valid windows; critical takes precedence over warning and missing readings. No aggregate quota is calculated. Width depends on density and visible provider count, never live percentages.
 
 The icon and numbers use native, appearance-adaptive system colors for
 legibility against arbitrary menu-bar backgrounds. Provider identity remains
@@ -39,7 +24,7 @@ recognizable by its symbol; teal, orange and indigo accents are used in
 the respective popover headers. Full-color quota bars and risk indicators
 remain in the popovers.
 
-Each icon opens only its provider's detail. Hover to see both percentages,
+Separate icons open their provider's detail; unified/icon-only modes open the overview. Hover to see both percentages,
 their units and reset times; the global consumed/remaining setting applies
 to both. The gear also offers provider visibility and automatic polling.
 At least one provider remains visible so Settings stays accessible.

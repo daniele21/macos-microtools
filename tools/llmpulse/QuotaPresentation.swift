@@ -5,13 +5,32 @@ import Foundation
 // Persisted user preference, independent from the displayed quota semantics.
 // Width is fixed per density, never driven by changing percentage strings.
 enum QuotaMenuDensity: String, CaseIterable {
-    case compact, minimal
+    case compact, minimal, grouped, iconOnly
 
     var width: Double {
         switch self {
         case .compact: return 60
         case .minimal: return 40
+        case .grouped: return 106
+        case .iconOnly: return 28
         }
+    }
+    var isGrouped: Bool { self == .grouped || self == .iconOnly }
+
+    func width(providerCount: Int) -> Double {
+        self == .grouped ? Double(max(1, min(3, providerCount))) * 34 + 4 : width
+    }
+}
+
+enum QuotaMenuSignal: String {
+    case normal, unavailable, warning, critical
+
+    static func assess(_ quotas: [[QuotaWindow?]]) -> Self {
+        let values = quotas.flatMap { $0.compactMap { $0 } }
+        if values.contains(where: { $0.remainingPercent <= 10 }) { return .critical }
+        if values.contains(where: { $0.remainingPercent <= 25 }) { return .warning }
+        if quotas.isEmpty || quotas.contains(where: { $0.compactMap { $0 }.isEmpty }) { return .unavailable }
+        return .normal
     }
 }
 

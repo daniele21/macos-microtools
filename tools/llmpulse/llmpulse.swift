@@ -51,7 +51,7 @@ final class LLMPulseStore: ObservableObject {
         let defaults = UserDefaults.standard
         autoRefresh = (defaults.object(forKey: "llmpulse.autoRefresh") as? Bool) ?? true
         showRemaining = (defaults.object(forKey: "llmpulse.showRemaining") as? Bool) ?? false
-        menuDensity = QuotaMenuDensity(rawValue: defaults.string(forKey: "llmpulse.menuDensity") ?? "") ?? .compact
+        menuDensity = QuotaMenuDensity(rawValue: defaults.string(forKey: "llmpulse.menuDensity") ?? "") ?? .grouped
         let hidden = Set((defaults.array(forKey: "llmpulse.hiddenProviders") as? [String]) ?? [])
         let enabled = LLMProvider.allCases.filter { !hidden.contains($0.rawValue) }
         // Preserve an escape route into Settings: never allow an empty menu bar.
@@ -323,12 +323,16 @@ private struct GroupRow: View {
 private final class LLMPulsePopoverNavigation: ObservableObject {
     @Published var showingSettings = false
     @Published var expanded = false
+    @Published var selectedProvider: LLMProvider?
 }
 
 private struct LLMPulsePopover: View {
     @ObservedObject var store: LLMPulseStore
-    let provider: LLMProvider
+    let initialProvider: LLMProvider?
     @ObservedObject var navigation: LLMPulsePopoverNavigation
+
+    private var provider: LLMProvider { navigation.selectedProvider ?? initialProvider ?? LLMProvider.allCases.first(where: { store.isVisible($0) }) ?? .codex }
+    private var isOverview: Bool { initialProvider == nil && navigation.selectedProvider == nil && !navigation.showingSettings }
 
     private var snapshot: QuotaSnapshot? { store.snapshots[provider] }
     private var session: QuotaWindow? { store.fiveHour(provider) }
@@ -337,47 +341,56 @@ private struct LLMPulsePopover: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                if navigation.showingSettings {
+                if navigation.showingSettings || (initialProvider == nil && navigation.selectedProvider != nil) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.18)) { navigation.showingSettings = false }
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            if navigation.showingSettings { navigation.showingSettings = false }
+                            else { navigation.selectedProvider = nil; navigation.expanded = false }
+                        }
                     } label: {
                         Image(systemName: "chevron.left")
                     }
                     .buttonStyle(.borderless)
                 } else {
-                    Image(systemName: QuotaStyle.symbol(provider))
+                    Image(systemName: isOverview ? "brain" : QuotaStyle.symbol(provider))
                         .font(.system(size: 15, weight: .medium))
                         .frame(width: 30, height: 30)
-                        .background(Color(QuotaStyle.brandTint(provider)).opacity(0.17),
+                        .background(Color(isOverview ? NSColor.systemBlue : QuotaStyle.brandTint(provider)).opacity(0.17),
                                     in: RoundedRectangle(cornerRadius: 9))
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(navigation.showingSettings ? "Impostazioni" : provider.title)
+                    Text(navigation.showingSettings ? "Impostazioni" : (isOverview ? "LLMPulse" : provider.title))
                         .font(.system(size: 15, weight: .semibold))
-                    Text(navigation.showingSettings ? "Preferenze LLMPulse" : provider.source)
+                    Text(navigation.showingSettings ? "Preferenze LLMPulse" : (isOverview ? "Quote dei provider" : provider.source))
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if !navigation.showingSettings {
-                    if store.refreshing.contains(provider) {
+                    if isOverview ? !store.refreshing.isEmpty : store.refreshing.contains(provider) {
                         ProgressView().controlSize(.small)
                     } else {
-                        Button { store.refresh(provider) } label: {
+                        Button { if isOverview { store.refreshAll() } else { store.refresh(provider) } } label: {
                             Image(systemName: "arrow.clockwise")
                         }
                         .buttonStyle(.borderless)
-                        .help("Aggiorna \(provider.title)")
+                        .help(isOverview ? "Aggiorna tutti" : "Aggiorna \(provider.title)")
                     }
                 }
+                if !navigation.showingSettings {
+                    Button { navigation.showingSettings = true } label: { Image(systemName: "gearshape") }
+                        .buttonStyle(.borderless).help("Impostazioni")
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             Divider()
 
             ScrollView {
                 if navigation.showingSettings {
                     settingsContent
+                } else if isOverview {
+                    overviewContent
                 } else {
                     providerContent
                 }
@@ -385,7 +398,16 @@ private struct LLMPulsePopover: View {
             Divider()
 
             HStack {
-                if !navigation.showingSettings {
+                if navigation.showingSettings {
+                    Text("Preferenze locali")
+                    Spacer()
+                    Button("Esci da LLMPulse") { NSApplication.shared.terminate(nil) }
+                        .buttonStyle(.borderless)
+                } else if isOverview {
+                    Text("Aggiornamento automatico · \(store.autoRefresh ? "5 min" : "Off")")
+                    Spacer()
+                    Text("— = dato non disponibile")
+                } else {
                     if let snapshot {
                         HStack(spacing: 5) {
                             Image(systemName: snapshot.isFresh(now: store.now) ? "checkmark.circle.fill" : "clock")
@@ -393,42 +415,90 @@ private struct LLMPulsePopover: View {
                             Text(snapshot.isFresh(now: store.now) ? "Aggiornato \(QuotaStyle.age(snapshot.capturedAt))" :
                                 "Dati precedenti · \(QuotaStyle.age(snapshot.capturedAt))")
                         }
-                    } else {
-                        Text("In attesa della prima lettura")
-                    }
-                } else {
-                    Text("Un processo · tre indicatori")
+                    } else { Text("In attesa della prima lettura") }
+                    Spacer()
                 }
-                Spacer()
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        navigation.showingSettings.toggle()
-                    }
-                } label: {
-                    Image(systemName: navigation.showingSettings ? "checkmark" : "gearshape")
-                }
-                .buttonStyle(.borderless)
-                .help(navigation.showingSettings ? "Chiudi impostazioni" : "Impostazioni")
-                Button { NSApplication.shared.terminate(nil) } label: {
-                    Image(systemName: "power")
-                }
-                .buttonStyle(.borderless)
-                .help("Esci da LLMPulse")
             }
             .font(.system(size: 10))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
         }
-        .frame(width: 364, height: 420)
+        .frame(width: 350, height: 392)
         .background(Color(NSColor.windowBackgroundColor))
+    }
+
+    private var overviewContent: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text(store.showRemaining ? "Quota disponibile" : "Quota consumata")
+                    .font(.system(size: 11, weight: .medium))
+                Spacer()
+                Text("5 ore / 7 giorni").font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+            ForEach(LLMProvider.allCases.filter { store.isVisible($0) }) { p in
+                Button {
+                    navigation.expanded = false
+                    navigation.selectedProvider = p
+                } label: {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 7) {
+                            Image(systemName: QuotaStyle.symbol(p))
+                                .foregroundStyle(Color(QuotaStyle.brandTint(p)))
+                                .frame(width: 18)
+                            Text(p.title).font(.system(size: 12, weight: .semibold))
+                            Spacer()
+                            if store.errors[p] != nil {
+                                Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                            }
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        HStack(spacing: 14) {
+                            overviewQuota(store.fiveHour(p), label: "5h")
+                            overviewQuota(store.weekly(p), label: "7gg")
+                        }
+                    }
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(NSColor.controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Apri dettagli \(p.title)")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func overviewQuota(_ quota: QuotaWindow?, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(label).font(.system(size: 10)).foregroundStyle(.secondary)
+                Spacer(minLength: 2)
+                Text(QuotaPresentation.usedLabel(quota, showRemaining: store.showRemaining))
+                    .font(.system(size: 17, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(quota.map { QuotaStyle.tint(remaining: $0.remainingPercent) } ?? Color.secondary)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.1))
+                    if let quota {
+                        Capsule().fill(QuotaStyle.tint(remaining: quota.remainingPercent))
+                            .frame(width: geo.size.width * CGFloat((store.showRemaining ? quota.remainingPercent : quota.usedPercent) / 100))
+                    }
+                }
+            }.frame(height: 4)
+            Text(quota.map { $0.resetDescription(now: store.now) } ?? "Non disponibile")
+                .font(.system(size: 9)).foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var providerContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if provider == .claude {
-                claudeConnectionSection
-            }
             if provider == .antigravity {
                 HStack(spacing: 5) {
                     Image(systemName: "slider.horizontal.3")
@@ -442,22 +512,27 @@ private struct LLMPulsePopover: View {
                 .foregroundStyle(.secondary)
             }
             QuotaMeter(quota: session, showRemaining: store.showRemaining,
-                       large: true, label: "Finestra · 5 ore")
-                .padding(13)
+                       large: true, label: "5 ore")
+                .padding(10)
                 .background(Color(NSColor.controlBackgroundColor),
                             in: RoundedRectangle(cornerRadius: 13))
             QuotaMeter(quota: weekly, showRemaining: store.showRemaining,
-                       large: false, label: "Finestra · settimanale")
-                .padding(13)
+                       large: false, label: "7 giorni")
+                .padding(10)
                 .background(Color(NSColor.controlBackgroundColor),
                             in: RoundedRectangle(cornerRadius: 13))
-            if let session, session.remainingPercent <= 25 {
+            if let limiting = [session, weekly].compactMap({ $0 }).min(by: { $0.remainingPercent < $1.remainingPercent }), limiting.remainingPercent <= 25 {
                 HStack(spacing: 7) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                    Text("Quota 5h quasi esaurita · \(Int(session.remainingPercent.rounded()))% disponibile")
+                    Text("Quota \(limiting.id == session?.id ? "5h" : "7gg") quasi esaurita · \(Int(limiting.remainingPercent.rounded()))% disponibile")
                 }
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(QuotaStyle.tint(remaining: session.remainingPercent))
+                .foregroundStyle(QuotaStyle.tint(remaining: limiting.remainingPercent))
+            }
+            if provider == .claude {
+                if session == nil || weekly == nil || navigation.expanded || store.claudeSetupError != nil {
+                    claudeConnectionSection
+                }
             }
             if let error = store.errors[provider] {
                 HStack(alignment: .top, spacing: 6) {
@@ -590,6 +665,15 @@ private struct LLMPulsePopover: View {
         .onAppear { store.inspectClaudeConnection() }
     }
 
+    private var densityDescription: String {
+        switch store.menuDensity {
+        case .iconOnly: return "28 pt · una sola icona con segnale di quota bassa o dati mancanti"
+        case .grouped: return "Un indicatore unico · 5h per provider · dettagli al clic"
+        case .minimal: return "40 pt per provider · solo 5 ore"
+        case .compact: return "60 pt per provider · 5 ore e settimana"
+        }
+    }
+
     private var settingsContent: some View {
         VStack(alignment: .leading, spacing: 15) {
             VStack(alignment: .leading, spacing: 8) {
@@ -612,14 +696,14 @@ private struct LLMPulsePopover: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Picker("Densità", selection: $store.menuDensity) {
-                    Text("Compact").tag(QuotaMenuDensity.compact)
-                    Text("Minimal").tag(QuotaMenuDensity.minimal)
+                    Text("Icona unica").tag(QuotaMenuDensity.iconOnly)
+                    Text("Unificato · 5h").tag(QuotaMenuDensity.grouped)
+                    Text("Minimal · separati").tag(QuotaMenuDensity.minimal)
+                    Text("Compact · separati").tag(QuotaMenuDensity.compact)
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.radioGroup)
                 .labelsHidden()
-                Text(store.menuDensity == .compact
-                     ? "12·7  —  5 ore · settimana"
-                     : "12  —  solo 5 ore; settimana al clic")
+                Text(densityDescription)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -723,10 +807,56 @@ private enum MenuBarGlyph {
         return image
     }
 
+    static func groupedImage(_ entries: [(LLMProvider, QuotaMenuLabels)]) -> NSImage {
+        let size = NSSize(width: QuotaMenuDensity.grouped.width(providerCount: entries.count) - 4, height: height)
+        let image = NSImage(size: size, flipped: false) { rect in
+            for (index, entry) in entries.enumerated() {
+                let x = CGFloat(index) * 34
+                let label = NSAttributedString(string: entry.1.primary, attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold),
+                    .foregroundColor: NSColor.black
+                ])
+                if let icon = symbol(entry.0), icon.size.width > 0, icon.size.height > 0 {
+                    let scale = min(10 / icon.size.width, 12 / icon.size.height)
+                    let w = icon.size.width * scale, h = icon.size.height * scale
+                    icon.draw(in: NSRect(x: x + (10-w)/2, y: (rect.height-h)/2, width: w, height: h),
+                              from: .zero, operation: .sourceOver, fraction: 1)
+                }
+                label.draw(at: NSPoint(x: x + 11, y: floor((rect.height-label.size().height)/2)))
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    static func summaryImage(_ signal: QuotaMenuSignal) -> NSImage {
+        let size = NSSize(width: 24, height: height)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let name: String
+            switch signal {
+            case .normal: name = "brain"
+            case .unavailable: name = "questionmark.circle"
+            case .warning: name = "exclamationmark.triangle"
+            case .critical: name = "exclamationmark.octagon.fill"
+            }
+            if let icon = NSImage(systemSymbolName: name, accessibilityDescription: "LLMPulse") {
+                let width: CGFloat = 15
+                let scale = min(width / max(1, icon.size.width), 15 / max(1, icon.size.height))
+                let w = icon.size.width * scale, h = icon.size.height * scale
+                icon.draw(in: NSRect(x: (rect.width-w)/2, y: (rect.height-h)/2, width: w, height: h),
+                          from: .zero, operation: .sourceOver, fraction: 1)
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     // Native CI measures the real AppKit fonts, rather than assuming a string
     // character count guarantees that the largest quota will fit.
     static func verifyLayout() -> Bool {
-        for density in QuotaMenuDensity.allCases {
+        for density in QuotaMenuDensity.allCases where !density.isGrouped {
             for primary in ["0", "99", "100", "—"] {
                 for weekly in ["0", "99", "100", "—"] {
                     let labels = QuotaMenuLabels(primary: primary,
@@ -750,7 +880,17 @@ private enum MenuBarGlyph {
                 }
             }
         }
-        print("LLMPulse native compact menu layout passed")
+        for n in 1...3 {
+            let entries = LLMProvider.allCases.prefix(n).map { ($0, QuotaMenuLabels(primary: "100", secondary: nil)) }
+            let image = groupedImage(entries)
+            let widest = NSAttributedString(string: "100", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)]).size().width
+            guard image.isTemplate, image.size.width == QuotaMenuDensity.grouped.width(providerCount: n) - 4,
+                  11 + ceil(widest) <= 34 else { return false }
+        }
+        for signal in [QuotaMenuSignal.normal, .unavailable, .warning, .critical] {
+            guard summaryImage(signal).size.width == 24, summaryImage(signal).isTemplate else { return false }
+        }
+        print("LLMPulse native compact and unified menu layouts passed")
         return true
     }
 }
@@ -761,6 +901,9 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
     private var statusItems: [LLMProvider: NSStatusItem] = [:]
     private var renderedKeys: [LLMProvider: String] = [:]
     private var openedProvider: LLMProvider?
+    private var groupedItem: NSStatusItem?
+    private var openedGroup = false
+    private var groupRenderKey = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // StatusBar inserts new items to the left: create in reverse order.
@@ -779,8 +922,18 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             button.alignment = .center
             statusItems[provider] = item
         }
+        let group = NSStatusBar.system.statusItem(withLength: 28)
+        group.isVisible = false
+        if let button = group.button {
+            button.target = self
+            button.action = #selector(toggleGroup(_:))
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
+            button.alignment = .center
+        }
+        groupedItem = group
         popover.behavior = .transient
-        popover.contentSize = NSSize(width: 364, height: 420)
+        popover.contentSize = NSSize(width: 350, height: 392)
         store.didUpdate = { [weak self] in self?.renderStatusItems() }
         renderStatusItems()
         store.start()
@@ -789,7 +942,7 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
     private func renderStatusItems() {
         for provider in LLMProvider.allCases {
             guard let item = statusItems[provider], let button = item.button else { continue }
-            let isVisible = store.isVisible(provider)
+            let isVisible = store.isVisible(provider) && !store.menuDensity.isGrouped
             if !isVisible, openedProvider == provider {
                 popover.close()
                 openedProvider = nil
@@ -799,15 +952,15 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             // Weekly must be tied to the SAME Codex/Antigravity quota family
             // as the 5h window. QuotaPresentation already enforces that.
             let weekly = store.weekly(provider)
-            let width = CGFloat(store.menuDensity.width)
+            let width = CGFloat(store.menuDensity.isGrouped ? QuotaMenuDensity.minimal.width : store.menuDensity.width)
             if item.length != width { item.length = width }
             let labels = QuotaPresentation.menuLabels(
                 fiveHour: window, weekly: weekly,
-                showRemaining: store.showRemaining, density: store.menuDensity)
+                showRemaining: store.showRemaining, density: store.menuDensity.isGrouped ? .minimal : store.menuDensity)
             let renderKey = store.menuDensity.rawValue + ":" + labels.text
             if renderedKeys[provider] != renderKey || button.image == nil {
                 button.image = MenuBarGlyph.image(provider: provider, labels: labels,
-                                                  density: store.menuDensity)
+                                                  density: store.menuDensity.isGrouped ? .minimal : store.menuDensity)
                 renderedKeys[provider] = renderKey
             }
             button.toolTip = QuotaPresentation.menuTooltip(
@@ -816,6 +969,41 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
                 error: store.errors[provider])
             button.setAccessibilityLabel(button.toolTip)
         }
+        guard let group = groupedItem, let button = group.button else { return }
+        let grouped = store.menuDensity.isGrouped
+        if !grouped && openedGroup { popover.close(); openedGroup = false }
+        group.isVisible = grouped
+        guard grouped else { return }
+        let providers = LLMProvider.allCases.filter { store.isVisible($0) }
+        let entries = providers.map { p in
+            (p, QuotaPresentation.menuLabels(fiveHour: store.fiveHour(p), weekly: store.weekly(p),
+                showRemaining: store.showRemaining, density: .minimal))
+        }
+        let signal = QuotaMenuSignal.assess(providers.map { [store.fiveHour($0), store.weekly($0)] })
+        let width = CGFloat(store.menuDensity.width(providerCount: providers.count))
+        if group.length != width { group.length = width }
+        let key = store.menuDensity.rawValue + ":" + signal.rawValue + ":" + entries.map { $0.0.rawValue + $0.1.primary }.joined(separator: "|")
+        if groupRenderKey != key || button.image == nil {
+            button.image = store.menuDensity == .iconOnly ? MenuBarGlyph.summaryImage(signal) : MenuBarGlyph.groupedImage(entries)
+            groupRenderKey = key
+        }
+        button.toolTip = providers.map { p in
+            QuotaPresentation.menuTooltip(provider: p, snapshot: store.snapshots[p], fiveHour: store.fiveHour(p),
+                weekly: store.weekly(p), showRemaining: store.showRemaining, error: store.errors[p], at: store.now)
+        }.joined(separator: "\n\n")
+        button.setAccessibilityLabel("LLMPulse · " + (button.toolTip ?? ""))
+    }
+
+    @objc private func toggleGroup(_ sender: NSStatusBarButton) {
+        if popover.isShown {
+            let same = openedGroup
+            popover.close(); openedProvider = nil; openedGroup = false
+            if same { return }
+        }
+        popover.contentViewController = NSHostingController(rootView:
+            LLMPulsePopover(store: store, initialProvider: nil, navigation: LLMPulsePopoverNavigation()))
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        openedGroup = true
     }
 
     @objc private func toggleProvider(_ sender: NSStatusBarButton) {
@@ -826,10 +1014,11 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             let same = openedProvider == provider
             popover.close()
             openedProvider = nil
+            openedGroup = false
             if same { return }
         }
         popover.contentViewController = NSHostingController(
-            rootView: LLMPulsePopover(store: store, provider: provider,
+            rootView: LLMPulsePopover(store: store, initialProvider: provider,
                                        navigation: LLMPulsePopoverNavigation())
         )
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
