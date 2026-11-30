@@ -9,7 +9,7 @@ all: build
 bin:
 	mkdir -p bin
 
-bin/menumeter-combined.swift: tools/shared/PulseTelemetry.swift tools/shared/PulseUI.swift tools/menumeter/menumeter.swift | bin
+bin/menumeter-combined.swift: tools/shared/PulseTelemetry.swift tools/shared/PulseGPU.swift tools/shared/PulseUI.swift tools/menumeter/menumeter.swift | bin
 	cat $^ > $@
 
 bin/menumeter: bin/menumeter-combined.swift | bin
@@ -263,7 +263,7 @@ uninstall: uninstall-portpulse
 # LLMPulse: native Swift macOS menu bar; native vendor CLI adapters; no SDKs.
 .PHONY: build-llmpulse test-llmpulse install-llmpulse refresh-llmpulse uninstall-llmpulse
 
-LLMPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/llmpulse/KorgisProcessCore.swift tools/llmpulse/QuotaCore.swift tools/llmpulse/QuotaPresentation.swift tools/llmpulse/QuotaRuntime.swift tools/llmpulse/ClaudeStatusLineManager.swift tools/llmpulse/llmpulse.swift
+LLMPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/shared/PulseGPU.swift tools/llmpulse/KorgisProcessCore.swift tools/llmpulse/QuotaCore.swift tools/llmpulse/QuotaPresentation.swift tools/llmpulse/QuotaRuntime.swift tools/llmpulse/ClaudeStatusLineManager.swift tools/llmpulse/llmpulse.swift
 
 # Match LSMinimumSystemVersion in tools/llmpulse/Info.plist; do not rely on
 # the SDK/compiler default (e.g. a newer local Xcode can emit a macOS 26 binary).
@@ -272,7 +272,7 @@ LLMPULSE_SWIFT_TARGET = $(shell uname -m)-apple-macosx$(LLMPULSE_DEPLOYMENT_TARG
 
 bin/LLMPulse.app/Contents/MacOS/LLMPulse: $(LLMPULSE_SOURCES) tools/llmpulse/Info.plist | bin
 	mkdir -p bin/LLMPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(LLMPULSE_SWIFT_TARGET) -framework AppKit -framework SwiftUI -framework Combine $(LLMPULSE_SOURCES) -o bin/LLMPulse.app/Contents/MacOS/LLMPulse
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(LLMPULSE_SWIFT_TARGET) -framework AppKit -framework SwiftUI -framework Combine -framework IOKit $(LLMPULSE_SOURCES) -o bin/LLMPulse.app/Contents/MacOS/LLMPulse
 	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(LLMPULSE_SWIFT_TARGET) tools/llmpulse/QuotaCore.swift tools/llmpulse/QuotaRuntime.swift tools/llmpulse/ingest.swift -o bin/LLMPulse.app/Contents/MacOS/LLMPulseIngest
 	cp tools/llmpulse/Info.plist bin/LLMPulse.app/Contents/Info.plist
 	codesign --force --sign - bin/LLMPulse.app
