@@ -15,7 +15,7 @@ for path in "${files[@]}"; do
     fi
     if grep -qE 'PulseMenuBar\.make(Icon)?\(' "$path"; then
         id="${path#tools/}"; id="${id%%/*}"
-        case " ${ids[*]} " in *" $id "*) ;; *) ids+=("$id");; esac
+        case " ${ids[*]-} " in *" $id "*) ;; *) ids+=("$id");; esac
     fi
 done
 [[ ${#ids[@]} -gt 0 ]] || { echo "No menu tools found" >&2; exit 1; }
