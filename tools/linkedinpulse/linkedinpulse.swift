@@ -209,6 +209,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     private var pinned = false
     private var failedURL: URL?
     private var requestedURL: URL?
+    private var activeNavigation: WKNavigation?
     private var rememberSection: Bool { defaults.bool(forKey: "rememberSection") }
     private var sizePreset: PulseSize {
         guard let raw = defaults.object(forKey: "popoverSize") as? Int else { return .standard }
@@ -353,7 +354,8 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         tabs.setAccessibilityLabel("LinkedIn sections")
         for tab in PulseTab.allCases {
             tabs.setLabel(tab.title, forSegment: tab.rawValue)
-            tabs.setImage(NSImage(systemSymbolName: tab.symbol, accessibilityDescription: nil), forSegment: tab.rawValue)
+            tabs.setImage(NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title), forSegment: tab.rawValue)
+            tabs.setToolTip("\(tab.title) (⌘\(tab.rawValue + 1))", forSegment: tab.rawValue)
         }
 
         let topRule = NSBox()
@@ -379,6 +381,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         let footerSpacer = NSView()
         footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let footer = NSStackView(views: [spinner, info, retry, footerSpacer, local])
+        local.setContentCompressionResistancePriority(.required, for: .horizontal)
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.spacing = 6
@@ -424,13 +427,21 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
 
     private func fitPopover() {
         let screen = statusItem.button?.window?.screen ?? NSScreen.main
-        popover.contentSize = screen.map { sizePreset.fitting($0.visibleFrame.size) } ?? sizePreset.preferred
+        let fitted = screen.map { sizePreset.fitting($0.visibleFrame.size) } ?? sizePreset.preferred
+        popover.contentSize = fitted
+        let segmentWidth = max(1, floor((fitted.width - 30) / CGFloat(PulseTab.allCases.count)))
+        for tab in PulseTab.allCases {
+            tabs.setWidth(segmentWidth, forSegment: tab.rawValue)
+            tabs.setLabel(fitted.width < 410 ? "" :
+                (fitted.width < 460 && tab == .notifications ? "Alerts" : tab.title),
+                forSegment: tab.rawValue)
+        }
     }
 
     private func updatePresentation() {
-        guard web != nil else { return }
+        guard web != nil, tabs.segmentCount == PulseTab.allCases.count else { return }
         tabs.selectedSegment = PulseTab.forURL(requestedURL ?? web.url)?.rawValue ?? -1
-        let busy = !navigationFailed && (web.isLoading || requestedURL != nil)
+        let busy = !navigationFailed && (web.isLoading || activeNavigation != nil || requestedURL != nil)
         if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         spinner.isHidden = !busy
         retry.isHidden = !navigationFailed
@@ -530,7 +541,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     private func sample() {
-        guard !navigationFailed, !web.isLoading, BadgeState.trusted(web.url) else {
+        guard !navigationFailed, !web.isLoading, requestedURL == nil, activeNavigation == nil, BadgeState.trusted(web.url) else {
             setState(.unknown); return
         }
         if BadgeState.isAuth(web.url) { setState(.signedOut); return }
@@ -559,7 +570,8 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         failedURL = nil
         requestedURL = url
         invalidateProbe()
-        web.load(URLRequest(url: url))
+        activeNavigation = web.load(URLRequest(url: url))
+        if activeNavigation == nil { showNavigationFailure() }
         updatePresentation()
     }
 
@@ -571,7 +583,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         // Only a user click may open the notification page. Preserve login flow.
-        if BadgeState.isFeed(web.url) && !web.isLoading && !navigationFailed {
+        if BadgeState.isFeed(web.url) && !web.isLoading && requestedURL == nil && !navigationFailed {
             open(PulseTab.openingTab(remember: rememberSection, stored: defaults.object(forKey: "lastSection") as? Int))
         }
     }
@@ -588,7 +600,8 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         navigationFailed = false
         requestedURL = url
         invalidateProbe()
-        web.reload()
+        activeNavigation = web.reload()
+        if activeNavigation == nil { load(url) }
         updatePresentation()
     }
     @objc private func quit() { NSApp.terminate(nil) }
@@ -609,10 +622,13 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        activeNavigation = navigation
         navigationFailed = false
         invalidateProbe()
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard activeNavigation == nil || activeNavigation === navigation else { return }
+        activeNavigation = nil
         requestedURL = nil
         failedURL = nil
         navigationFailed = false
@@ -624,18 +640,31 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     }
 
     private func showNavigationFailure(_ error: Error? = nil) {
-        let errorURL = (error as NSError?)?.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        let errorURL = error.map { $0 as NSError }?.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        activeNavigation = nil
         failedURL = [errorURL, requestedURL, web.url].compactMap { $0 }.first { BadgeState.trusted($0) }
         requestedURL = nil
         navigationFailed = true
         invalidateProbe()
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled { return }
+        guard activeNavigation == nil || activeNavigation === navigation else { return }
+        if (error as NSError).code == NSURLErrorCancelled {
+            activeNavigation = nil
+            requestedURL = nil
+            updatePresentation()
+            return
+        }
         showNavigationFailure(error)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled { return }
+        guard activeNavigation == nil || activeNavigation === navigation else { return }
+        if (error as NSError).code == NSURLErrorCancelled {
+            activeNavigation = nil
+            requestedURL = nil
+            updatePresentation()
+            return
+        }
         showNavigationFailure(error)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -646,11 +675,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         if navigationAction.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
-        if BadgeState.trusted(url) {
-            if navigationAction.navigationType == .linkActivated { requestedURL = url }
-            decisionHandler(.allow)
-            return
-        }
+        if BadgeState.trusted(url) { decisionHandler(.allow); return }
         // External destinations open only in response to a user link click.
         if navigationAction.navigationType == .linkActivated, ["https", "http", "mailto"].contains(url.scheme ?? "") {
             NSWorkspace.shared.open(url)
