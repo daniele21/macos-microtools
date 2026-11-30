@@ -1,0 +1,23 @@
+name: PulseHub macOS validation
+on:
+  pull_request:
+    paths:
+      - 'tools/pulsehub/**'
+      - 'Makefile'
+      - '.github/workflows/pulsehub.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/pulsehub/**'
+      - 'Makefile'
+      - '.github/workflows/pulsehub.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Registry tests and native desktop bundle
+        run: make test-pulsehub
