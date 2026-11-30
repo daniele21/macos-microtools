@@ -133,6 +133,7 @@ final class LLMPulseStore: ObservableObject {
                     let existing = self.snapshots[provider]
                     if existing == nil || snapshot.capturedAt >= existing!.capturedAt {
                         self.snapshots[provider] = snapshot
+                        self.recordQuota(snapshot)
                     }
                     self.errors.removeValue(forKey: provider)
                     if provider != .claude {
@@ -148,10 +149,20 @@ final class LLMPulseStore: ObservableObject {
         }
     }
 
+    private func recordQuota(_ snapshot: QuotaSnapshot) {
+        var metrics: [String: Double?] = [:]
+        // Store only bounded quota percentages, no account identifiers or raw payloads.
+        for (index, window) in snapshot.windows.prefix(32).enumerated() {
+            metrics["window_\(index)_used_percent"] = window.usedPercent
+        }
+        PulseTelemetry.record("llmpulse-" + snapshot.provider.rawValue, metrics: metrics,
+                              interval: 0, at: snapshot.capturedAt)
+    }
     private func observeClaudeFile() {
         guard let fresh = QuotaFiles.read(at: QuotaFiles.claudeFile(), provider: .claude),
               fresh.capturedAt > (snapshots[.claude]?.capturedAt ?? .distantPast) else { return }
         snapshots[.claude] = fresh
+        recordQuota(fresh)
         errors.removeValue(forKey: .claude)
         didUpdate?()
     }
@@ -755,9 +766,95 @@ private enum MenuBarGlyph {
     }
 }
 
+private final class KorgisMonitor: ObservableObject {
+    @Published private(set) var snapshot: KorgisProcessSnapshot?
+    @Published private(set) var history: [KorgisProcessSnapshot] = []
+    private let queue = DispatchQueue(label: "llmpulse.korgis.process", qos: .utility)
+    private var timer: Timer?
+    private var inFlight = false
+    var didUpdate: (() -> Void)?
+    func start() {
+        let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
+        timer = t; RunLoop.main.add(t, forMode: .common); tick()
+    }
+    private func tick() {
+        guard !inFlight else { return }; inFlight = true
+        queue.async { [weak self] in
+            let sample = KorgisProcessCore.sample()
+            PulseTelemetry.record("llmpulse-korgis", metrics: ["instances": sample.available ? Double(sample.roots) : nil,
+                "process_count": sample.available ? Double(sample.count) : nil, "cpu_percent_ps": sample.cpu,
+                "rss_bytes_sum": sample.rssBytes], state: sample.state, interval: 5, at: sample.time)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.snapshot = sample
+                self.history.append(sample)
+                self.history.removeAll { sample.time.timeIntervalSince($0.time) > 3600 }
+                self.inFlight = false; self.didUpdate?()
+            }
+        }
+    }
+}
+private struct KorgisMonitorView: View {
+    @ObservedObject var monitor: KorgisMonitor
+    private var sample: KorgisProcessSnapshot? { monitor.snapshot }
+    private var state: String {
+        switch sample?.state {
+        case "running": return "Processo presente"
+        case "offline": return "Non rilevato"
+        case "unavailable": return "Lettura non disponibile"
+        default: return "Rilevamento…"
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "cpu").foregroundColor(.teal)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Korgis").font(.headline)
+                    Text("Monitor passivo dei processi").font(.caption).foregroundColor(.secondary)
+                }
+                Spacer()
+                Text(state).font(.caption).foregroundColor(.secondary)
+            }
+            Divider()
+            HStack {
+                metric("CPU · somma ps", sample?.cpu.map { String(format: "%.1f%%", $0) } ?? "—")
+                Spacer()
+                metric("RSS · somma", sample?.rssBytes.map { String(format: "%.2f GB", $0 / 1e9) } ?? "—")
+            }
+            HStack {
+                metric("Istanze", sample.flatMap { $0.available ? String($0.roots) : nil } ?? "—")
+                Spacer()
+                metric("Processi", sample.flatMap { $0.available ? String($0.count) : nil } ?? "—")
+            }
+            Divider()
+            Text("Ultimi 5 min · CPU").font(.caption).foregroundColor(.secondary)
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(Array(monitor.history.suffix(60).enumerated()), id: \.offset) { entry in
+                    Rectangle().fill(entry.element.cpu == nil ? Color.secondary.opacity(0.2) : Color.teal)
+                        .frame(height: max(2, min(42, CGFloat((entry.element.cpu ?? 0) / 400 * 42))))
+                }
+            }.frame(height: 44, alignment: .bottom)
+            Text("CPU stimata da ps; RSS può contare pagine condivise più volte. Presenza del processo non equivale a inferenza attiva.")
+                .font(.caption2).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            Button("Apri archivio telemetria") { NSWorkspace.shared.open(PulseTelemetry.directory) }
+                .buttonStyle(.borderless)
+        }.padding(14).frame(width: 310)
+    }
+    private func metric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundColor(.secondary)
+            Text(value).font(.system(size: 20, weight: .semibold, design: .monospaced))
+        }
+    }
+}
 private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
     private let popover = NSPopover()
     private let store = LLMPulseStore()
+    private let korgis = KorgisMonitor()
+    private var korgisItem: NSStatusItem?
+    private var openedKorgis = false
     private var statusItems: [LLMProvider: NSStatusItem] = [:]
     private var renderedKeys: [LLMProvider: String] = [:]
     private var openedProvider: LLMProvider?
@@ -784,6 +881,28 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
         store.didUpdate = { [weak self] in self?.renderStatusItems() }
         renderStatusItems()
         store.start()
+        let item = NSStatusBar.system.statusItem(withLength: 26)
+        korgisItem = item
+        item.button?.image = NSImage(systemSymbolName: "cpu", accessibilityDescription: "Korgis")
+        item.button?.image?.isTemplate = true
+        item.button?.imagePosition = .imageOnly
+        item.button?.target = self; item.button?.action = #selector(toggleKorgis(_:))
+        korgis.didUpdate = { [weak self] in
+            guard let self, let sample = self.korgis.snapshot else { return }
+            self.korgisItem?.button?.toolTip = "Korgis · " + sample.state + " · " + String(sample.count) + " processi"
+            self.korgisItem?.button?.alphaValue = sample.state == "running" ? 1 : 0.55
+        }
+        korgis.start()
+    }
+    @objc private func toggleKorgis(_ sender: NSStatusBarButton) {
+        if popover.isShown {
+            let same = openedKorgis
+            popover.close(); openedProvider = nil; openedKorgis = false
+            if same { return }
+        }
+        popover.contentViewController = NSHostingController(rootView: KorgisMonitorView(monitor: korgis))
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        openedKorgis = true
     }
 
     private func renderStatusItems() {
@@ -828,6 +947,7 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             openedProvider = nil
             if same { return }
         }
+        openedKorgis = false
         popover.contentViewController = NSHostingController(
             rootView: LLMPulsePopover(store: store, provider: provider,
                                        navigation: LLMPulsePopoverNavigation())
