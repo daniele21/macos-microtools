@@ -34,6 +34,7 @@ struct PowerPresentation {
     let recent: [(TimeInterval, Double?)]
     let history: String
     let error: String?
+    var costs: PowerCostHistory? = nil
 }
 final class PowerWorker {
     private let sampler = PowerSampler()
@@ -55,12 +56,38 @@ final class PowerWorker {
             guard let a = archive.aggregate(day: day, source: source), a.observedSeconds > 0 else { return day + "   —" }
             return day + String(format: "   %.2f Wh · %.1f W medi · %.0f min", a.wattHours, a.averageWatts ?? 0, a.observedSeconds / 60)
         }
-        return PowerPresentation(reading: sample, today: today, recent: archive.recent(now: sample.time, seconds: 3600, source: source), history: rows.joined(separator: "\n"), error: archiveError)
+        return PowerPresentation(reading: sample, today: today, recent: archive.recent(now: sample.time, seconds: 3600, source: source), history: rows.joined(separator: "\n"), error: archiveError, costs: archive.costHistory(now: sample.time, source: source))
+    }
+}
+final class PowerCostChart: NSView {
+    var values: [Double?] = [] { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard !values.isEmpty, bounds.width > 0, bounds.height > 4 else { return }
+        let maxValue = max(0.01, values.compactMap { $0 }.max() ?? 0)
+        let step = bounds.width / CGFloat(values.count)
+        for (i, value) in values.enumerated() {
+            let width = max(1, step * 0.65)
+            let x = CGFloat(i) * step + (step - width) / 2
+            let height = value.map { max(1, CGFloat($0 / maxValue) * (bounds.height - 3)) } ?? 2
+            (value == nil ? NSColor.tertiaryLabelColor : NSColor.systemTeal).setFill()
+            NSBezierPath(rect: NSRect(x: x, y: 1, width: width, height: height)).fill()
+        }
     }
 }
 final class PowerDashboard: NSViewController {
     private let live = PulseMetricTile(title: "Potenza istantanea", symbol: "bolt", tint: .systemTeal)
     private let energy = PulseMetricTile(title: "Energia oggi", symbol: "calendar", tint: .systemTeal)
+    private let costToday = PulseMetricTile(title: "Costo oggi · stima", symbol: "eurosign.circle", tint: .systemTeal)
+    private let costSummary = NSTextField(wrappingLabelWithString: "")
+    private let projection = NSTextField(wrappingLabelWithString: "")
+    private let tariffLabel = NSTextField(wrappingLabelWithString: "")
+    private let costRange = NSSegmentedControl(labels: ["7g", "30g"], trackingMode: .selectOne, target: nil, action: nil)
+    private let costChart = PowerCostChart()
+    private let costScale = NSTextField(wrappingLabelWithString: "")
+    private let defaults: UserDefaults
+    private var pricing: PowerPricing
+    private var latest: PowerPresentation?
     private let mean = PulseMetricTile(title: "Media osservata", symbol: "chart.bar", tint: .systemTeal)
     private let source = NSTextField(labelWithString: "Rilevamento sensore…")
     private let coverage = NSTextField(labelWithString: "Copertura oggi —")
@@ -74,7 +101,12 @@ final class PowerDashboard: NSViewController {
     private var expanded = false
     var onResize: (() -> Void)?
 
-    init(directory: URL) { self.directory = directory; super.init(nibName: nil, bundle: nil) }
+    init(directory: URL, defaults: UserDefaults = .standard) {
+        self.directory = directory; self.defaults = defaults
+        self.pricing = PowerPricing(tariff: (defaults.object(forKey: "powerpulse.tariff") as? NSNumber)?.doubleValue ?? PowerPricing.defaultTariff,
+                                    calibration: (defaults.object(forKey: "powerpulse.calibration") as? NSNumber)?.doubleValue ?? PowerPricing.defaultCalibration)
+        super.init(nibName: nil, bundle: nil)
+    }
     required init?(coder: NSCoder) { fatalError("init(coder:)") }
     override func loadView() {
         let root = NSView()
@@ -86,7 +118,24 @@ final class PowerDashboard: NSViewController {
         source.font = .systemFont(ofSize: 11, weight: .medium); source.textColor = .secondaryLabelColor
         let totals = PulsePanel.row([energy, mean]); totals.distribution = .fillEqually
         energy.widthAnchor.constraint(equalTo: mean.widthAnchor).isActive = true
-        for t in [live, energy, mean] { t.heightAnchor.constraint(equalToConstant: 84).isActive = true }
+        let headline = PulsePanel.row([live, costToday]); headline.distribution = .fillEqually
+        for t in [live, energy, mean, costToday] { t.heightAnchor.constraint(equalToConstant: 84).isActive = true }
+        for label in [costSummary, projection, tariffLabel, costScale] {
+            label.font = .systemFont(ofSize: 11)
+            label.textColor = .secondaryLabelColor
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        costSummary.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        costSummary.textColor = .labelColor
+        let editTariff = NSButton(title: "Modifica", target: self, action: #selector(editPricing))
+        editTariff.bezelStyle = .recessed
+        let costCard = PulsePanel.inset(PulsePanel.column([costSummary, projection, PulsePanel.row([tariffLabel, editTariff])]), padding: 10)
+        costRange.selectedSegment = 0; costRange.target = self; costRange.action = #selector(costRangeChanged)
+        costChart.translatesAutoresizingMaskIntoConstraints = false
+        costChart.heightAnchor.constraint(equalToConstant: 55).isActive = true
+        let costTitle = NSTextField(labelWithString: "Costi giornalieri stimati")
+        costTitle.font = .systemFont(ofSize: 12, weight: .semibold)
+        let costHistoryCard = PulsePanel.inset(PulsePanel.column([PulsePanel.row([costTitle, PulsePanel.spacer(), costRange]), costChart, costScale]), padding: 10)
         for label in [coverage, scale, warning] {
             label.font = .systemFont(ofSize: 11); label.textColor = .secondaryLabelColor
             label.alignment = .left
@@ -103,14 +152,14 @@ final class PowerDashboard: NSViewController {
         let open = NSButton(title: "Apri archivio campioni", target: self, action: #selector(openArchive))
         open.bezelStyle = .recessed
         advanced.orientation = .vertical; advanced.alignment = .leading; advanced.spacing = 8
-        for v in [history, PulsePanel.row([open, PulsePanel.spacer()])] {
+        for v in [costHistoryCard, history, PulsePanel.row([open, PulsePanel.spacer()])] {
             advanced.addArrangedSubview(v)
             v.leadingAnchor.constraint(equalTo: advanced.leadingAnchor).isActive = true
             v.trailingAnchor.constraint(equalTo: advanced.trailingAnchor).isActive = true
         }
         advanced.isHidden = true
         disclosure.target = self; disclosure.action = #selector(toggleDetails); disclosure.bezelStyle = .recessed
-        let stack = PulsePanel.column([header, source, live, totals, coverage, chartCard, warning, PulsePanel.row([disclosure, PulsePanel.spacer()]), advanced], spacing: 10)
+        let stack = PulsePanel.column([header, source, headline, totals, coverage, costCard, chartCard, warning, PulsePanel.row([disclosure, PulsePanel.spacer()]), advanced], spacing: 10)
         PulsePanel.pin(stack, in: root, width: 390, padding: 16); view = root
     }
     @objc private func toggleDetails() {
@@ -118,17 +167,65 @@ final class PowerDashboard: NSViewController {
         disclosure.title = expanded ? "Nascondi storico  ⌄" : "Storico giornaliero  ›"
         onResize?()
     }
+    private func euro(_ n: Double?) -> String {
+        guard let n = n else { return "—" }
+        let f = NumberFormatter()
+        f.locale = .current; f.numberStyle = .decimal
+        f.minimumFractionDigits = 2; f.maximumFractionDigits = 2
+        if n > 0 && n < 0.01 { return "< " + (f.string(from: 0.01) ?? "0.01") + " €" }
+        return (f.string(from: NSNumber(value: n)) ?? String(format: "%.2f", n)) + " €"
+    }
+    private func renderCosts() {
+        let history = latest?.costs
+        let week = history?.aggregate(count: 7)
+        let month = history?.aggregate(count: 30)
+        costToday.setValue(euro(pricing.cost(latest?.today)))
+        costSummary.stringValue = "7g  " + euro(pricing.cost(week)) + "    ·    30g  " + euro(pricing.cost(month))
+        projection.stringValue = "Proiezione 24/7 · 30g " + euro(pricing.projected(week, days: 30)) + " · anno " + euro(pricing.projected(week, days: 365)) + "\nMedia dei campioni osservati negli ultimi 7g."
+        tariffLabel.stringValue = String(format: "%.3f €/kWh · fattore %.2f", pricing.tariff, pricing.calibration)
+        let count = costRange.selectedSegment == 1 ? 30 : 7
+        let rows = Array((history?.days ?? []).prefix(count).reversed())
+        costChart.values = rows.map { pricing.cost($0.aggregate) }
+        let observed = rows.filter { ($0.aggregate?.observedSeconds ?? 0) > 0 }.count
+        let maxCost = costChart.values.compactMap { $0 }.max()
+        let hours = (history?.aggregate(count: count)?.observedSeconds ?? 0) / 3600
+        costScale.stringValue = "Max " + euro(maxCost) + " · " + String(format: "%d/%d giorni · %.1f h osservate", observed, count, hours) + "\nDa sinistra: giorni passati → oggi; grigio = nessun dato."
+    }
+    @objc private func costRangeChanged() { renderCosts(); onResize?() }
+    @objc private func editPricing() {
+        let alert = NSAlert()
+        alert.messageText = "Costo energia"
+        alert.informativeText = "Inserisci il costo variabile per kWh (IVA inclusa, senza quote fisse) e il fattore di calibrazione. La tariffa corrente ricalcola anche lo storico. Il sensore non misura la presa AC."
+        alert.addButton(withTitle: "Salva"); alert.addButton(withTitle: "Annulla")
+        let tariffField = NSTextField(string: String(format: "%.3f", pricing.tariff))
+        let factorField = NSTextField(string: String(format: "%.2f", pricing.calibration))
+        let accessory = PulsePanel.column([NSTextField(labelWithString: "Tariffa (€/kWh)"), tariffField, NSTextField(labelWithString: "Fattore di calibrazione (1 = nessuna correzione)"), factorField])
+        accessory.frame = NSRect(x: 0, y: 0, width: 300, height: 110)
+        alert.accessoryView = accessory
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let t = PowerPricing.parse(tariffField.stringValue), PowerPricing.validTariff(t),
+              let f = PowerPricing.parse(factorField.stringValue), PowerPricing.validCalibration(f) else {
+            let invalid = NSAlert(); invalid.messageText = "Valori non validi"
+            invalid.informativeText = "Tariffa da 0 a 10 €/kWh; fattore maggiore di 0 e fino a 5."
+            invalid.runModal(); return
+        }
+        pricing = PowerPricing(tariff: t, calibration: f)
+        defaults.set(t, forKey: "powerpulse.tariff")
+        defaults.set(f, forKey: "powerpulse.calibration")
+        renderCosts(); onResize?()
+    }
     @objc private func openArchive() { NSWorkspace.shared.open(directory) }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc private func settingsClicked(_ sender: NSButton) {
         let menu = NSMenu()
-        for (title, action) in [("Apri archivio campioni", #selector(openArchive)), ("Esci da PowerPulse", #selector(quit))] {
+        for (title, action) in [("Tariffa e calibrazione", #selector(editPricing)), ("Apri archivio campioni", #selector(openArchive)), ("Esci da PowerPulse", #selector(quit))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: ""); item.target = self; menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
     }
     func update(_ p: PowerPresentation) {
         _ = view
+        latest = p; renderCosts()
         live.setValue(p.reading.watts.map { String(format: "%.1f W", $0) } ?? "—")
         source.stringValue = p.reading.source?.description ?? "Sensore SMC non disponibile"
         energy.setValue(p.today.flatMap { $0.observedSeconds > 0 ? String(format: "%.2f Wh", $0.wattHours) : nil } ?? "—")
@@ -139,7 +236,7 @@ final class PowerDashboard: NSViewController {
         chart.ceiling = max(10, ceil((p.recent.compactMap { $0.1 }.max() ?? 0) / 10) * 10)
         scale.stringValue = "Ultimi 60 min · 0–\(Int(chart.ceiling)) W"
         history.stringValue = p.history
-        warning.stringValue = p.error ?? "Misura interna indicativa; non misura AC alla presa."
+        warning.stringValue = p.error ?? "Costi stimati sulla tariffa corrente; misura interna, non AC alla presa."
         warning.textColor = p.error == nil ? .secondaryLabelColor : .systemOrange
     }
 }
@@ -218,8 +315,25 @@ let reopened = try PowerArchive(directory: tmp, now: start)
 assert(abs(reopened.aggregate(day: reopened.dayKey(start), source: .board)!.wattHours - 0.05) < 0.00001)
 assert(reopened.recent(now: sampleB.time, seconds: 3600, source: .board).count == 2)
 _ = NSApplication.shared
+let pricing = PowerPricing(tariff: 0.30, calibration: 1.2)
+assert(abs(pricing.cost(wattHours: 1000) - 0.36) < 0.000001)
+assert(pricing.cost(PowerAggregate()) == nil)
+assert(PowerPricing(tariff: 0).cost(wattHours: 1000) == 0)
+assert(PowerPricing.parse("0,35") == 0.35 && !PowerPricing.validTariff(.infinity))
+let old = Calendar.current.date(byAdding: .day, value: -15, to: start)!
+let oldA = PowerReading(time: old, uptime: 100, session: session, source: .board, watts: 36)
+let oldB = PowerReading(time: old.addingTimeInterval(5), uptime: 105, session: session, source: .board, watts: 36)
+let oldArchive = try PowerArchive(directory: tmp, now: old)
+try oldArchive.append(oldA); try oldArchive.append(oldB)
+let monthArchive = try PowerArchive(directory: tmp, now: start)
+let costs = monthArchive.costHistory(now: start, source: .board)
+assert(costs.days.count == 30)
+assert(abs(costs.aggregate(count: 7)!.wattHours - 0.05) < 0.000001)
+assert(abs(costs.aggregate(count: 30)!.wattHours - 0.1) < 0.000001)
+assert(monthArchive.costHistory(now: start, source: .dcInput).aggregate(count: 30) == nil)
+assert(abs(pricing.projected(costs.aggregate(count: 7), days: 30)! - 9.3312) < 0.000001)
 let probe = PowerDashboard(directory: tmp)
-probe.update(PowerPresentation(reading: sampleB, today: reopened.aggregate(day: reopened.dayKey(start), source: .board), recent: reopened.recent(now: sampleB.time, seconds: 3600, source: .board), history: "2026-01-01   0.05 Wh", error: nil))
+probe.update(PowerPresentation(reading: sampleB, today: reopened.aggregate(day: reopened.dayKey(start), source: .board), recent: reopened.recent(now: sampleB.time, seconds: 3600, source: .board), history: "2026-01-01   0.05 Wh", error: nil, costs: costs))
 assert(abs(probe.view.fittingSize.width - 390) < 1)
 print("PowerPulse gap/source integration, archive round-trip and UI tests passed")
 #else
