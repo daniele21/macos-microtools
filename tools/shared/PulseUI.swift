@@ -20,17 +20,16 @@ enum PulseMenuBar {
     static let gap: CGFloat = 2
     static let iconWidth: CGFloat = 12
     static let height: CGFloat = 18
-    static let iconOnlyWidth: CGFloat = 20 + 2 * side
+    private static let initialWidth: CGFloat = 2 * side + iconWidth
     static let nativeInsets: CGFloat = 2 * side
     static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
 
-    static func make(width: CGFloat) -> NSStatusItem {
-        let item = NSStatusBar.system.statusItem(withLength: width)
+    static func make() -> NSStatusItem {
+        let item = NSStatusBar.system.statusItem(withLength: initialWidth)
         item.button?.alignment = .center
         return item
     }
-    static func makeIcon() -> NSStatusItem { make(width: iconOnlyWidth) }
-    static func resize(_ item: NSStatusItem, width: CGFloat) {
+    private static func resize(_ item: NSStatusItem, width: CGFloat) {
         if item.length != width { item.length = width }
     }
 
@@ -80,7 +79,7 @@ enum PulseMenuBar {
         image.isTemplate = true
         return image
     }
-    static func applyImage(_ button: NSStatusBarButton?, _ image: NSImage?) {
+    private static func applyImage(_ button: NSStatusBarButton?, _ image: NSImage?) {
         guard let button = button else { return }
         button.subviews.compactMap { $0 as? PulseMenuContentView }.forEach { $0.removeFromSuperview() }
         button.title = ""
@@ -97,10 +96,17 @@ enum PulseMenuBar {
         resize(item, width: w)
         applyImage(item.button, image(icon: icon, title: title, width: w))
     }
-    static func applyIcon(_ button: NSStatusBarButton?, symbol: String) {
-        let icon = self.symbol(symbol, pointSize: 14)
-        icon?.isTemplate = true
-        applyImage(button, icon)
+    static func iconOnlyWidth(_ image: NSImage) -> CGFloat {
+        ceil(image.size.width) + 2 * side
+    }
+    static func applyIcon(_ item: NSStatusItem, symbol: String) {
+        guard let icon = self.symbol(symbol, pointSize: 14) else { return }
+        icon.isTemplate = true
+        applyIcon(item, image: icon)
+    }
+    static func applyIcon(_ item: NSStatusItem, image: NSImage) {
+        resize(item, width: iconOnlyWidth(image))
+        applyImage(item.button, image)
     }
     static func applyNativeTitle(_ item: NSStatusItem, _ title: NSAttributedString) {
         applyColored(item, icon: nil, title: title)
