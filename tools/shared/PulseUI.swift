@@ -274,8 +274,14 @@ private final class PulseMenuContentView: NSView {
             ((custom && (source.isTemplate || tintOriginal || style.background == .solid)) ? foreground : nil) {
             let tinted = NSImage(size: source.size, flipped: false) { rect in
                 source.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-                color.setFill()
-                NSRectFillUsingOperation(rect, .sourceAtop)
+                // Core Graphics exposes the blend operation directly in Swift.
+                // Keep the glyph's alpha mask and leave the transparent pixels intact.
+                guard let context = NSGraphicsContext.current?.cgContext else { return false }
+                context.saveGState()
+                context.setBlendMode(.sourceAtop)
+                context.setFillColor(color.cgColor)
+                context.fill(rect)
+                context.restoreGState()
                 return true
             }
             tinted.isTemplate = false
