@@ -80,3 +80,54 @@ enum KorgisProcessCore {
         return KorgisProcessSnapshot(time: Date(), roots: 0, count: 0, cpu: nil, rssBytes: nil, available: false)
     }
 }
+
+struct KorgisEnergyWindow {
+    let source: String
+    let wattHours: Double
+    let cost: Double?
+    let observedSeconds: Double
+}
+enum KorgisEnergyCorrelation {
+    // Gross system energy during sampled process presence; never per-inference attribution.
+    static func calculate(power: [PulseTelemetryRecord], process: [PulseTelemetryRecord]) -> KorgisEnergyWindow? {
+        let p = power.sorted { $0.timestamp < $1.timestamp }
+        let k = process.sorted { $0.timestamp < $1.timestamp }
+        guard let source = p.last?.state, source != "unavailable", p.count > 1, k.count > 1 else { return nil }
+        var wh = 0.0, cost = 0.0, coverage = 0.0
+        var priceKnown = true
+        var j = 0
+        for (a, b) in zip(p, p.dropFirst()) {
+            let dt = b.timestamp.timeIntervalSince(a.timestamp)
+            guard a.state == source, b.state == source, let session = a.session, session == b.session,
+                  dt > 0, dt <= 12, let w0 = a.metrics["watts"], let w1 = b.metrics["watts"],
+                  w0 > 0, w1 > 0, let u0 = a.metrics["uptime_seconds"], let u1 = b.metrics["uptime_seconds"],
+                  u1 > u0, abs(u1 - u0 - dt) < 2 else { continue }
+            while j + 1 < k.count && k[j + 1].timestamp <= a.timestamp { j += 1 }
+            var i = j
+            while i + 1 < k.count && k[i].timestamp < b.timestamp {
+                let left = k[i], right = k[i + 1]
+                let span = right.timestamp.timeIntervalSince(left.timestamp)
+                if left.state == "running", right.state == "running", span > 0, span <= 12 {
+                    let start = max(a.timestamp, left.timestamp)
+                    let end = min(b.timestamp, right.timestamp)
+                    let elapsed = end.timeIntervalSince(start)
+                    if elapsed > 0 {
+                        let x0 = start.timeIntervalSince(a.timestamp) / dt
+                        let x1 = end.timeIntervalSince(a.timestamp) / dt
+                        let v0 = w0 + (w1 - w0) * x0
+                        let v1 = w0 + (w1 - w0) * x1
+                        let energy = (v0 + v1) / 2 * elapsed / 3600
+                        wh += energy; coverage += elapsed
+                        if let rate = a.metrics["tariff_eur_per_kwh"], rate == b.metrics["tariff_eur_per_kwh"],
+                           let factor = a.metrics["calibration"], factor == b.metrics["calibration"] {
+                            cost += energy / 1000 * rate * factor
+                        } else { priceKnown = false }
+                    }
+                }
+                i += 1
+            }
+        }
+        guard coverage > 0 else { return nil }
+        return KorgisEnergyWindow(source: source, wattHours: wh, cost: priceKnown ? cost : nil, observedSeconds: coverage)
+    }
+}
