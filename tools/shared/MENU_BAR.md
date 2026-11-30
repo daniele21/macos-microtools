@@ -3,23 +3,22 @@
 All menu-bar utilities use `PulseMenuBar` in `tools/shared/PulseUI.swift`.
 Do not create NSStatusItems directly or assign arbitrary item lengths.
 
-- Icon plus value: provide representative maximum-width labels to
-  `PulseMenuBar.width`, create with `PulseMenuBar.make(width:)`, and render
-  with `PulseMenuBar.apply`. The shared renderer owns the 2 pt outer inset,
-  2 pt internal gap, font and icon geometry. Keep the reservation fixed during
-  live updates.
+- Icon plus value: create with `PulseMenuBar.make(width:)`, then call
+  `PulseMenuBar.apply(item, symbol:label:)`. The renderer measures the actual
+  label at each update, with 2 pt outer insets and 2 pt icon/text gap.
+  It resizes only when measured width changes; digit-count changes can move
+  adjacent extras. Do not pad numbers or reserve an invisible alert slot.
 - Icon only: `PulseMenuBar.makeIcon()` and `applyIcon` (or `applyImage`
   for a custom logo). Preserve an accessible label and tooltip.
-- Multiple styled text runs: `width(attributed:)` and `image(icon:title:width:)`.
-  Only a deliberate change of display density should resize an item.
-- Independent semantic colors: `nativeWidth` and `applyNativeTitle` or
-  `applyMixed` preserve AppKit's appearance handling. The system cell needs
-  additional native insets; don't add local padding.
+- Multiple styled text runs: `apply(item, icon:title:)`.
+- Independent semantic colors: `applyNativeTitle` or `applyMixed`.
+  The shared passive drawing view avoids AppKit cell padding while preserving
+  semantic colors, native button click handling and accessibility.
 - Every native menu tool must include `$(PULSE_MENU_UI)` in its build recipe
-  and dependency list. This includes new tools. PulseHub already fingerprints
-  the shared source tree; changes become available for all installed tools
-  after merging into main and refreshing through PulseHub.
+  and dependency list. PulseHub fingerprints the shared source tree; refresh
+  all affected tools after merging into main.
+- macOS can impose additional spacing outside the status item. Do not change
+  global user preferences or other applications' menu extras.
 
-Run `make test-menubar-contract` to check the contract. The CI job discovers
-menu tools from source and builds them on macOS, so new menu tools are checked
-without an explicit list. PulseHub is a desktop launcher, not a menu extra.
+Run `make test-menubar-contract` to check the contract. CI discovers and
+builds the menu tools on macOS. PulseHub is a desktop launcher.
