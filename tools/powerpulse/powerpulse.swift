@@ -249,6 +249,22 @@ for symbol in ["sun.max.fill", "terminal", "checkmark.circle.fill"] {
 }
 let tightTitle = PulseMenuBar.text("9.5 W")
 assert(PulseMenuBar.nativeWidth([tightTitle]) == ceil(tightTitle.size().width) + 2 * PulseMenuBar.side)
+// Exercise the real status-item API, not only the sizing helper.
+let menuContractItem = PulseMenuBar.make()
+PulseMenuBar.apply(menuContractItem, symbol: "bolt", label: "1000 W")
+let wideMenuLength = menuContractItem.length
+PulseMenuBar.apply(menuContractItem, symbol: "bolt", label: "9.5 W")
+assert(menuContractItem.length == PulseMenuBar.width(["9.5 W"]))
+assert(menuContractItem.length < wideMenuLength)
+let coloredMenuTitle = NSAttributedString(string: "16% 4% 80%", attributes: [
+    .font: PulseMenuBar.font, .foregroundColor: NSColor.systemOrange
+])
+PulseMenuBar.applyNativeTitle(menuContractItem, coloredMenuTitle)
+assert(menuContractItem.length == PulseMenuBar.nativeWidth([coloredMenuTitle]))
+let contractIcon = NSImage(size: NSSize(width: 17, height: 17))
+PulseMenuBar.applyIcon(menuContractItem, image: contractIcon)
+assert(menuContractItem.length == PulseMenuBar.iconOnlyWidth(contractIcon))
+NSStatusBar.system.removeStatusItem(menuContractItem)
 let probe = PowerDashboard(directory: tmp)
 probe.update(PowerPresentation(reading: sampleB, today: reopened.aggregate(day: reopened.dayKey(start), source: .board), recent: reopened.recent(now: sampleB.time, seconds: 3600, source: .board), history: "2026-01-01   0.05 Wh", error: nil))
 assert(abs(probe.view.fittingSize.width - 390) < 1)
