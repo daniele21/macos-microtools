@@ -679,12 +679,17 @@ private struct LLMPulsePopover: View {
 // which avoids their intrinsic inter-content spacing. macOS still tints
 // the whole image for its current menu-bar appearance and highlighted state.
 private enum MenuBarGlyph {
-    static let iconWidth: CGFloat = 11
-    static let gap: CGFloat = 1
-    static let height: CGFloat = 18
-
+    static func width(_ density: QuotaMenuDensity) -> CGFloat {
+        let candidates = ["0", "99", "100", "—"]
+        let titles = candidates.flatMap { primary in
+            candidates.map { weekly in
+                attributed(QuotaMenuLabels(primary: primary, secondary: density == .compact ? "·" + weekly : nil))
+            }
+        }
+        return PulseMenuBar.width(attributed: titles)
+    }
     static func canvasWidth(_ density: QuotaMenuDensity) -> CGFloat {
-        CGFloat(density.width) - 4
+        width(density) - 2 * PulseMenuBar.side
     }
 
     static func attributed(_ labels: QuotaMenuLabels) -> NSAttributedString {
@@ -710,28 +715,7 @@ private enum MenuBarGlyph {
 
     static func image(provider: LLMProvider, labels: QuotaMenuLabels,
                       density: QuotaMenuDensity) -> NSImage {
-        let text = attributed(labels)
-        let textSize = text.size()
-        let icon = symbol(provider)
-        let size = NSSize(width: canvasWidth(density), height: height)
-        let iconSpace: CGFloat = icon == nil ? 0 : iconWidth + gap
-        let contentWidth = iconSpace + ceil(textSize.width)
-        let image = NSImage(size: size, flipped: false) { rect in
-            let start = max(0, floor((rect.width - contentWidth) / 2))
-            if let icon, icon.size.width > 0, icon.size.height > 0 {
-                let scale = min(iconWidth / icon.size.width, 13 / icon.size.height)
-                let w = icon.size.width * scale
-                let h = icon.size.height * scale
-                icon.draw(in: NSRect(x: start + (iconWidth - w) / 2,
-                                     y: (rect.height - h) / 2, width: w, height: h),
-                          from: .zero, operation: .sourceOver, fraction: 1)
-            }
-            text.draw(at: NSPoint(x: start + iconSpace,
-                                  y: floor((rect.height - textSize.height) / 2)))
-            return true
-        }
-        image.isTemplate = true
-        return image
+        PulseMenuBar.image(icon: symbol(provider), title: attributed(labels), width: width(density))
     }
 
     // Native CI measures the real AppKit fonts, rather than assuming a string
@@ -743,8 +727,8 @@ private enum MenuBarGlyph {
                     let labels = QuotaMenuLabels(primary: primary,
                         secondary: density == .compact ? "·" + weekly : nil)
                     let bounds = attributed(labels).size()
-                    if iconWidth + gap + ceil(bounds.width) > canvasWidth(density) ||
-                        ceil(bounds.height) > height {
+                    if PulseMenuBar.iconWidth + PulseMenuBar.gap + ceil(bounds.width) > canvasWidth(density) ||
+                        ceil(bounds.height) > PulseMenuBar.height {
                         fputs("LLMPulse menu layout overflow: \(density.rawValue) \(labels.text) \(bounds)\n", stderr)
                         return false
                     }
@@ -753,8 +737,10 @@ private enum MenuBarGlyph {
                             fputs("Missing menu symbol: \(provider.rawValue)\n", stderr)
                             return false
                         }
-                        let rendered = image(provider: provider, labels: labels, density: density)
-                        if !rendered.isTemplate || rendered.size.width != canvasWidth(density) {
+                        let liveWidth = PulseMenuBar.width(attributed: [attributed(labels)])
+                        guard liveWidth <= width(density) else { return false }
+                        let rendered = PulseMenuBar.image(icon: symbol(provider), title: attributed(labels), width: liveWidth)
+                        if !rendered.isTemplate || rendered.size.width != liveWidth - 2 * PulseMenuBar.side {
                             return false
                         }
                     }
@@ -917,18 +903,13 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // StatusBar inserts new items to the left: create in reverse order.
         for provider in LLMProvider.allCases.reversed() {
-            // Fixed per mode to avoid moving adjacent menu extras on updates.
-            let item = NSStatusBar.system.statusItem(withLength: CGFloat(store.menuDensity.width))
+            let item = PulseMenuBar.make()
             item.isVisible = store.isVisible(provider)
             guard let button = item.button else { continue }
             button.tag = LLMProvider.allCases.firstIndex(of: provider) ?? 0
             button.target = self
             button.action = #selector(toggleProvider(_:))
-            button.title = ""
             button.contentTintColor = nil
-            button.imagePosition = .imageOnly
-            button.imageScaling = .scaleNone
-            button.alignment = .center
             statusItems[provider] = item
         }
         popover.behavior = .transient
@@ -936,11 +917,9 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
         store.didUpdate = { [weak self] in self?.renderStatusItems() }
         renderStatusItems()
         store.start()
-        let item = NSStatusBar.system.statusItem(withLength: 26)
+        let item = PulseMenuBar.make()
         korgisItem = item
-        item.button?.image = NSImage(systemSymbolName: "cpu", accessibilityDescription: "Korgis")
-        item.button?.image?.isTemplate = true
-        item.button?.imagePosition = .imageOnly
+        PulseMenuBar.applyIcon(item, symbol: "cpu")
         item.button?.target = self; item.button?.action = #selector(toggleKorgis(_:))
         korgis.didUpdate = { [weak self] in
             guard let self, let sample = self.korgis.snapshot else { return }
@@ -975,15 +954,12 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             // Weekly must be tied to the SAME Codex/Antigravity quota family
             // as the 5h window. QuotaPresentation already enforces that.
             let weekly = store.weekly(provider)
-            let width = CGFloat(store.menuDensity.width)
-            if item.length != width { item.length = width }
             let labels = QuotaPresentation.menuLabels(
                 fiveHour: window, weekly: weekly,
                 showRemaining: store.showRemaining, density: store.menuDensity)
             let renderKey = store.menuDensity.rawValue + ":" + labels.text
             if renderedKeys[provider] != renderKey || button.image == nil {
-                button.image = MenuBarGlyph.image(provider: provider, labels: labels,
-                                                  density: store.menuDensity)
+                PulseMenuBar.apply(item, icon: MenuBarGlyph.symbol(provider), title: MenuBarGlyph.attributed(labels))
                 renderedKeys[provider] = renderKey
             }
             button.toolTip = QuotaPresentation.menuTooltip(
