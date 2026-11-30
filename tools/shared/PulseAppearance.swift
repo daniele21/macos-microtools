@@ -155,10 +155,33 @@ struct PulseAppearanceItem: Identifiable {
     }
 }
 
+// Percentages deliberately have a bounded range to fit the macOS menu bar.
+enum PulseAppearanceSize {
+    static let minimum = 75
+    static let maximum = 125
+    static let standard = 100
+    static let step = 5
+    static func clamped(_ value: Int) -> Int { min(maximum, max(minimum, value)) }
+    static func factor(_ percent: Int) -> Double { Double(clamped(percent)) / 100 }
+}
+
 struct PulseAppearanceConfig: Codable, Equatable {
     var version = 1
     var preset: PulseAppearancePreset = .native
     var overrides: [String: PulseAppearanceStyle] = [:]
+    // Optional fields keep existing schema-v1 files readable.
+    var globalSize: Int? = nil
+    var itemSizes: [String: Int]? = nil
+    var defaultSize: Int { PulseAppearanceSize.clamped(globalSize ?? PulseAppearanceSize.standard) }
+    func size(for id: String) -> Int {
+        PulseAppearanceSize.clamped(itemSizes?[id] ?? defaultSize)
+    }
+    mutating func setSize(_ percent: Int?, for id: String) {
+        var sizes = itemSizes ?? [:]
+        if let percent { sizes[id] = PulseAppearanceSize.clamped(percent) }
+        else { sizes.removeValue(forKey: id) }
+        itemSizes = sizes.isEmpty ? nil : sizes
+    }
     func inherited(_ id: String) -> PulseAppearanceStyle {
         let accent = PulseAppearanceItem.item(id).accent
         switch preset {

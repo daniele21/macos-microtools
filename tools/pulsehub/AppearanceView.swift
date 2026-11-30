@@ -92,6 +92,12 @@ struct PulseAppearanceView: View {
                     Spacer()
                     Text("Individual overrides are preserved").font(.caption2).foregroundColor(.secondary)
                 }.disabled(loadError != nil)
+                sizeControl("Global size", percent: Binding(
+                    get: { config.defaultSize },
+                    set: { value in
+                        var next = config; next.globalSize = value; persist(next)
+                    }
+                )).disabled(loadError != nil)
             }.padding(14).modifier(BrandPanel(dark: dark))
             HStack(alignment: .top, spacing: 12) {
                 ScrollView {
@@ -102,7 +108,7 @@ struct PulseAppearanceView: View {
                                     Image(systemName: item.symbol).frame(width: 18)
                                     Text(item.name).lineLimit(1)
                                     Spacer(minLength: 0)
-                                    if config.overrides[item.id] != nil { Image(systemName: "slider.horizontal.3").font(.caption2) }
+                                    if config.overrides[item.id] != nil || config.itemSizes?[item.id] != nil { Image(systemName: "slider.horizontal.3").font(.caption2) }
                                 }.font(.system(size: 12))
                                 .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                                 .background(selected?.id == item.id ? PulseBrand.blue.opacity(0.16) : Color.clear)
@@ -154,6 +160,22 @@ struct PulseAppearanceView: View {
                     var next = config; next.overrides.removeValue(forKey: item.id); persist(next)
                 }.disabled(config.overrides[item.id] == nil)
             }
+            HStack {
+                Text("SIZE").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                Spacer()
+                Button("Use global size") {
+                    var next = config; next.setSize(nil, for: item.id); persist(next)
+                }.disabled(config.itemSizes?[item.id] == nil)
+            }
+            sizeControl("Item size", percent: Binding(
+                get: { config.size(for: item.id) },
+                set: { value in
+                    var next = config; next.setSize(value, for: item.id); persist(next)
+                }
+            ))
+            Text(config.itemSizes?[item.id] == nil ? "Inherits global size" : "Independent size override")
+                .font(.caption2).foregroundColor(.secondary)
+            Divider()
             Text("ICON").font(.caption.weight(.semibold)).foregroundColor(.secondary)
             HStack {
                 Button("Original") { change(item, \.symbol, nil) }
@@ -276,7 +298,26 @@ struct PulseAppearanceView: View {
         }
     }
 
+    private func sizeControl(_ label: String, percent: Binding<Int>) -> some View {
+        HStack(spacing: 10) {
+            Text(label).font(.callout.weight(.medium))
+            Slider(value: Binding(
+                get: { Double(percent.wrappedValue) },
+                set: { percent.wrappedValue = Int($0.rounded()) }
+            ), in: Double(PulseAppearanceSize.minimum)...Double(PulseAppearanceSize.maximum),
+               step: Double(PulseAppearanceSize.step))
+                .accessibilityLabel(label)
+            Text("\(percent.wrappedValue)%")
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+                .frame(width: 45, alignment: .trailing)
+            Button("100%") { percent.wrappedValue = PulseAppearanceSize.standard }
+                .buttonStyle(.bordered)
+                .disabled(percent.wrappedValue == PulseAppearanceSize.standard)
+        }
+    }
+
     private func preview(_ item: PulseAppearanceItem) -> some View {
+        let percent = config.size(for: item.id)
         let style = config.style(item.id).resolved(metric: PulseAppearanceMetric.forItem(item.id)?.sample)
         let background = color(style.backgroundColor ?? item.accent, fallback: .blue)
         let auto: Color = {
@@ -292,16 +333,16 @@ struct PulseAppearanceView: View {
         let showText = style.mode != .icon && !item.sample.isEmpty
         return HStack(spacing: PulseMenuBar.gap) {
             if showIcon {
-                Image(systemName: style.symbol ?? item.symbol).font(.system(size: PulseMenuBar.iconWidth, weight: .medium))
-                    .frame(width: PulseMenuBar.iconWidth)
+                Image(systemName: style.symbol ?? item.symbol).font(.system(size: PulseMenuBar.scaledIconWidth(percent), weight: .medium))
+                    .frame(width: PulseMenuBar.scaledIconWidth(percent))
                     .foregroundColor(color(style.iconColor, fallback: auto))
             }
             if showText {
-                Text(item.sample).font(.system(size: PulseMenuBar.font.pointSize, weight: .medium).monospacedDigit())
+                Text(item.sample).font(.system(size: PulseMenuBar.scaledFontSize(percent), weight: .medium).monospacedDigit())
                     .foregroundColor(color(style.textColor, fallback: auto))
             }
-        }.padding(.horizontal, PulseMenuBar.side).frame(height: PulseMenuBar.height)
+        }.padding(.horizontal, PulseMenuBar.side).frame(height: PulseMenuBar.scaledHeight(percent))
             .background(style.background == .none ? Color.clear : background.opacity(style.background == .tint ? 0.22 : 1))
-            .cornerRadius(style.shape == .pill ? PulseMenuBar.height / 2 : 4)
+            .cornerRadius(style.shape == .pill ? PulseMenuBar.scaledHeight(percent) / 2 : 4)
     }
 }

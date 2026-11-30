@@ -5,6 +5,24 @@ let file = root.appendingPathComponent("appearance.json")
 defer { try? FileManager.default.removeItem(at: root) }
 let initial = try PulseAppearanceStore.load(from: file)
 precondition(initial == PulseAppearanceConfig())
+precondition(initial.defaultSize == 100)
+precondition(initial.size(for: "powerpulse") == 100)
+// Backwards compatibility: an existing schema-v1 file has no size fields.
+let legacy = try JSONDecoder().decode(PulseAppearanceConfig.self, from: Data(#"{"version":1,"preset":"native","overrides":{}}"#.utf8))
+precondition(legacy == initial)
+var sized = legacy
+sized.globalSize = 115
+sized.setSize(80, for: "llmpulse.codex")
+precondition(sized.size(for: "powerpulse") == 115)
+precondition(sized.size(for: "llmpulse.codex") == 80)
+sized.setSize(500, for: "displaypulse")
+precondition(sized.size(for: "displaypulse") == 125)
+try PulseAppearanceStore.save(sized, to: file)
+let savedSizes = try PulseAppearanceStore.load(from: file)
+precondition(savedSizes == sized)
+sized.setSize(nil, for: "llmpulse.codex")
+precondition(sized.size(for: "llmpulse.codex") == 115)
+precondition(PulseAppearanceSize.clamped(1) == 75)
 var config = initial
 config.preset = .softTint
 precondition(config.style("powerpulse").background == .tint)
