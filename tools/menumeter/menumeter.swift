@@ -2,6 +2,163 @@ import AppKit
 import Darwin
 import IOKit
 
+// ThermalPulse: read-only sampled hardware data. No AppKit access on the worker.
+struct ThermalFan {
+    let index: Int
+    let rpm: Double?
+    let maximum: Double?
+    var minimum: Double? = nil
+    var rangePercent: Double? {
+        guard let rpm = rpm, let minimum = minimum, let maximum = maximum,
+              maximum > minimum, rpm >= minimum, rpm <= maximum else { return nil }
+        return (rpm - minimum) / (maximum - minimum) * 100
+    }
+    var headroom: Double? {
+        guard let rpm = rpm, let maximum = maximum, rpm <= maximum else { return nil }
+        return maximum - rpm
+    }
+    var percent: Double? {
+        guard let rpm = rpm, let maximum = maximum, maximum > 0 else { return nil }
+        return rpm / maximum * 100
+    }
+}
+struct ThermalSnapshot {
+    var cpu: Double?
+    var gpu: Double?
+    var cpuCount = 0
+    var gpuCount = 0
+    var fanCount: Int?
+    var fans: [ThermalFan] = []
+    var message: String?
+    static func temperature(_ value: Double?) -> String {
+        value.map { String(format: "%.0f °C", $0) } ?? "—"
+    }
+    static func speed(_ value: Double?) -> String {
+        value.map { String(format: "%.0f RPM", $0) } ?? "—"
+    }
+    var cooling: String {
+        if fanCount == 0 { return "Senza ventole" }
+        let available = fans.filter { $0.rpm != nil }
+        if available.isEmpty { return "Ventole —" }
+        return available.map { Self.speed($0.rpm) }.joined(separator: " / ")
+    }
+}
+final class ThermalSampler {
+    // All mutable state belongs to one serial worker queue.
+    private var smc: SMC?
+    private var cpuKeys: [KeyInfo] = []
+    private var gpuKeys: [KeyInfo] = []
+    private var fanKeys: [String: KeyInfo] = [:]
+    private var count: Int?
+    private var lastDiscovery: TimeInterval = -.infinity
+    private var partial = false
+
+    static func group(_ key: String) -> Int? {
+        if key.hasPrefix("Tp") || key.hasPrefix("Te") { return 0 }
+        if key.hasPrefix("Tg") { return 1 }
+        return nil
+    }
+    static func validTemperature(_ n: Double?) -> Double? {
+        guard let n = n, n.isFinite, n > 0, n <= 125 else { return nil }
+        return n
+    }
+    static func validRPM(_ n: Double?) -> Double? {
+        guard let n = n, n.isFinite, n >= 0, n <= 30000 else { return nil }
+        return n
+    }
+    private func number(_ info: KeyInfo) -> Double? {
+        guard let smc = smc, let data = try? smc.raw(info) else { return nil }
+        return SMC.number(type: info.type, bytes: data)
+    }
+    private func discover() throws {
+        smc = SMC(transport: try AppleSMCTransport())
+        guard let smc = smc else { throw SMCError.unsupported }
+        cpuKeys = []; gpuKeys = []; fanKeys = [:]; count = nil; partial = false
+        #if arch(arm64)
+        if let total = try? smc.count() {
+            for i in 0..<total {
+                guard let key = try? smc.key(at: i) else { partial = true; continue }
+                guard let group = Self.group(key),
+                      let info = try? smc.info(key),
+                      (info.type == "flt " && info.size == 4) || (info.type == "sp78" && info.size == 2),
+                      Self.validTemperature(number(info)) != nil else { continue }
+                if group == 0 { cpuKeys.append(info) } else { gpuKeys.append(info) }
+            }
+        } else { partial = true }
+        #endif
+        if let info = try? smc.info("FNum"), let n = number(info), n >= 0, n <= 16, n.rounded() == n {
+            count = Int(n)
+            for i in 0..<Int(n) {
+                for suffix in ["Ac", "Mn", "Mx"] {
+                    let key = String(format: "F%X%@", i, suffix)
+                    if let meta = try? smc.info(key) { fanKeys[key] = meta }
+                }
+            }
+        }
+    }
+    func sample() -> ThermalSnapshot {
+        let now = ProcessInfo.processInfo.systemUptime
+        let needsDiscovery = smc == nil || (cpuKeys.isEmpty && gpuKeys.isEmpty && count == nil)
+        if needsDiscovery && now - lastDiscovery >= 60 {
+            lastDiscovery = now
+            do { try discover() }
+            catch { smc = nil; return ThermalSnapshot(message: "AppleSMC non disponibile") }
+        }
+        guard smc != nil else { return ThermalSnapshot(message: "AppleSMC non disponibile") }
+        let cpu = cpuKeys.compactMap { Self.validTemperature(number($0)) }
+        let gpu = gpuKeys.compactMap { Self.validTemperature(number($0)) }
+        let fans = (0..<(count ?? 0)).map { i -> ThermalFan in
+            let prefix = String(format: "F%X", i)
+            let rpm = fanKeys[prefix + "Ac"].flatMap { Self.validRPM(number($0)) }
+            let max = fanKeys[prefix + "Mx"].flatMap { Self.validRPM(number($0)) }
+            let min = fanKeys[prefix + "Mn"].flatMap { Self.validRPM(number($0)) }
+            return ThermalFan(index: i, rpm: rpm, maximum: max, minimum: min)
+        }
+        let hasData = !cpu.isEmpty || !gpu.isEmpty || count == 0 || fans.contains { $0.rpm != nil }
+        let result = ThermalSnapshot(cpu: cpu.max(), gpu: gpu.max(), cpuCount: cpu.count, gpuCount: gpu.count,
+                                     fanCount: count, fans: fans,
+                                     message: hasData ? (partial ? "Catalogo sensori parziale" : nil) : "Sensori non disponibili")
+        // Reconnect on complete loss, but rate-limit discovery attempts.
+        if !hasData && now - lastDiscovery >= 60 { smc = nil }
+        return result
+    }
+}
+
+// Timestamp-based chart, no interpolation across unavailable readings or long gaps.
+final class ThermalHistoryView: NSView {
+    var samples: [(TimeInterval, Double?)] = [] { didSet { needsDisplay = true } }
+    var end: TimeInterval = 0 { didSet { needsDisplay = true } }
+    var ceiling: Double = 125 { didSet { needsDisplay = true } }
+    var tint: NSColor = .systemOrange
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let w = bounds.width, h = bounds.height
+        guard w > 4, h > 4, ceiling > 0 else { return }
+        let grid = NSBezierPath()
+        for fraction in [0.0, 0.5, 1.0] {
+            let y = 2 + CGFloat(fraction) * (h - 4)
+            grid.move(to: NSPoint(x: 0, y: y)); grid.line(to: NSPoint(x: w, y: y))
+        }
+        NSColor.quaternaryLabelColor.setStroke(); grid.lineWidth = 0.5; grid.stroke()
+        let path = NSBezierPath()
+        var previous: TimeInterval?
+        var points: [NSPoint] = []
+        for (time, value) in samples {
+            guard time >= end - 300, time <= end, let value = value, value.isFinite,
+                  value >= 0, value <= ceiling else { previous = nil; continue }
+            let point = NSPoint(x: CGFloat((time - end + 300) / 300) * (w - 4) + 2,
+                                y: CGFloat(value / ceiling) * (h - 4) + 2)
+            if let prev = previous, time - prev <= 30 { path.line(to: point) }
+            else { path.move(to: point) }
+            previous = time
+            points.append(point)
+        }
+        tint.setStroke(); path.lineWidth = 1.5; path.lineJoinStyle = .round; path.stroke()
+        tint.setFill()
+        for p in points { NSBezierPath(ovalIn: NSRect(x: p.x-1, y: p.y-1, width: 2, height: 2)).fill() }
+    }
+}
+
 // MARK: - Constants & Utilities
 
 private let gib = 1_073_741_824.0
@@ -518,16 +675,33 @@ struct ProcessSample {
 
 private enum ProcessSnapshotParser {
     // Separate columns with header suppression; avoid relying on a locale-dependent header.
-    static let arguments = ["-A", "-o", "pid=", "-o", "%cpu=", "-o", "rss=", "-o", "comm="]
+    static let arguments = ["-A", "-ww", "-o", "pid=", "-o", "%cpu=", "-o", "rss=", "-o", "comm="]
+
+    // Use identical invocation in production and integration tests.
+    static func configuredProcess() -> Process {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/ps")
+        task.arguments = arguments
+        var env = ProcessInfo.processInfo.environment
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
+        task.environment = env
+        return task
+    }
+
+    static func parse(_ data: Data) -> [ProcessSample] {
+        // A non-UTF8 executable name should not invalidate every process.
+        parse(String(decoding: data, as: UTF8.self))
+    }
 
     static func parse(_ output: String) -> [ProcessSample] {
         output.split(whereSeparator: \.isNewline).compactMap { line in
             let fields = line.split(maxSplits: 3, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
             guard fields.count == 4,
                   let pid = pid_t(fields[0]),
-                  let cpu = Double(fields[1]),
+                  let cpu = Double(fields[1].replacingOccurrences(of: ",", with: ".")),
                   let rssKB = Double(fields[2]),
-                  cpu.isFinite, rssKB.isFinite, rssKB >= 0 else { return nil }
+                  cpu.isFinite, cpu >= 0, rssKB.isFinite, rssKB >= 0 else { return nil }
             return ProcessSample(pid: pid, cpu: cpu, rss: rssKB * 1024, comm: String(fields[3]))
         }
     }
@@ -1265,6 +1439,21 @@ final class DashboardViewController: NSViewController {
         labels: ["Panoramica", "Dettagli"], trackingMode: .selectOne, target: nil, action: nil
     )
 
+    // ThermalPulse lives inside the existing two dashboard pages.
+    let thermalSummary = NSTextField(labelWithString: "CPU — · GPU — · Ventole —")
+    let thermalCPU = NSTextField(labelWithString: "CPU —")
+    let thermalGPU = NSTextField(labelWithString: "GPU —")
+    let thermalFans = NSTextField(wrappingLabelWithString: "Ventole —")
+    let thermalSource = NSTextField(wrappingLabelWithString: "Rilevamento sensori…")
+    let thermalSection = NSStackView()
+    private let thermalRange = MetricBarView(title: "Range ventola", valueText: "—", fraction: 0, color: .systemTeal)
+    private let thermalTrendCPU = NSTextField(labelWithString: "CPU —")
+    private let thermalTrendGPU = NSTextField(labelWithString: "GPU —")
+    private let thermalTrendFan = NSTextField(labelWithString: "RPM —")
+    private var thermalHistory: [(time: TimeInterval, sample: ThermalSnapshot)] = []
+    private let thermalCPUChart = ThermalHistoryView()
+    private let thermalGPUChart = ThermalHistoryView()
+    private let thermalFanChart = ThermalHistoryView()
     // Footer
     let thermalLabel = NSTextField(labelWithString: "Stato termico: Nominale")
     let copyDiagButton = NSButton(title: "Copia diagnostica", target: nil, action: nil)
@@ -1320,15 +1509,28 @@ final class DashboardViewController: NSViewController {
         healthRow.spacing = 12
         healthRow.edgeInsets = NSEdgeInsets(top: 6, left: 2, bottom: 6, right: 2)
 
+        let thermalButton = NSButton(title: "Termico ›", target: self, action: #selector(showThermalClicked))
+        thermalButton.bezelStyle = .recessed
+        thermalButton.font = .systemFont(ofSize: 11, weight: .medium)
+        thermalButton.setContentHuggingPriority(.required, for: .horizontal)
+        thermalSummary.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        thermalSummary.lineBreakMode = .byTruncatingTail
+        thermalSummary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let thermalRow = NSStackView(views: [thermalSummary, thermalButton])
+        thermalRow.orientation = .horizontal
+        thermalRow.alignment = .centerY
+        thermalRow.distribution = .fill
+        thermalRow.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 2)
+
         let overviewSeparator = NSBox()
         overviewSeparator.boxType = .separator
-        let overviewContent = NSStackView(views: [cards, healthRow, overviewSeparator, overviewProcesses])
+        let overviewContent = NSStackView(views: [cards, healthRow, thermalRow, overviewSeparator, overviewProcesses])
         overviewContent.orientation = .vertical
         overviewContent.alignment = .width
         overviewContent.spacing = 12
         // A vertical NSStackView's alignment alone does not guarantee that
         // horizontal groups fill its width. Anchor every full-width section.
-        for section in [cards, healthRow, overviewProcesses] {
+        for section in [cards, healthRow, thermalRow, overviewProcesses] {
             section.leadingAnchor.constraint(equalTo: overviewContent.leadingAnchor).isActive = true
             section.trailingAnchor.constraint(equalTo: overviewContent.trailingAnchor).isActive = true
         }
@@ -1348,13 +1550,16 @@ final class DashboardViewController: NSViewController {
         columns.spacing = 20
         let detailSeparator = NSBox()
         detailSeparator.boxType = .separator
-        let detailsContent = NSStackView(views: [columns, detailSeparator, topProcesses])
+        buildThermalSection()
+        let thermalSeparator = NSBox()
+        thermalSeparator.boxType = .separator
+        let detailsContent = NSStackView(views: [columns, detailSeparator, thermalSection, thermalSeparator, topProcesses])
         detailsContent.orientation = .vertical
         detailsContent.alignment = .width
         detailsContent.spacing = 12
         // Match the advanced columns and process table to the same content
         // edges; their metrics retain their internal alignment.
-        for section in [columns, topProcesses] {
+        for section in [columns, thermalSection, topProcesses] {
             section.leadingAnchor.constraint(equalTo: detailsContent.leadingAnchor).isActive = true
             section.trailingAnchor.constraint(equalTo: detailsContent.trailingAnchor).isActive = true
         }
@@ -1455,6 +1660,94 @@ final class DashboardViewController: NSViewController {
         overviewScrollView.isHidden = showDetails
         detailScrollView.isHidden = !showDetails
         showProcessesButton.isHidden = !showDetails
+    }
+
+    @objc private func showThermalClicked() { showDetail(at: thermalSection) }
+
+    private func buildThermalSection() {
+        let title = NSTextField(labelWithString: "ThermalPulse · Temperature e ventole")
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        for label in [thermalCPU, thermalGPU] {
+            label.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
+            label.textColor = .labelColor
+        }
+        thermalFans.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        thermalSource.font = .systemFont(ofSize: 10)
+        thermalSource.textColor = .secondaryLabelColor
+        let row = NSStackView(views: [thermalCPU, thermalGPU])
+        row.orientation = .horizontal
+        row.distribution = .fillEqually
+        thermalSection.orientation = .vertical
+        thermalSection.alignment = .width
+        thermalSection.spacing = 6
+        let historyTitle = NSTextField(labelWithString: "ULTIMI 5 MIN · MIN / MEDIA / MAX CAMPIONI")
+        historyTitle.font = .systemFont(ofSize: 10, weight: .semibold)
+        historyTitle.textColor = .secondaryLabelColor
+        for label in [thermalTrendCPU, thermalTrendGPU, thermalTrendFan] {
+            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            label.textColor = .secondaryLabelColor
+        }
+        thermalCPUChart.tint = .systemOrange
+        thermalGPUChart.tint = .systemPurple
+        thermalFanChart.tint = .systemTeal
+        for chart in [thermalCPUChart, thermalGPUChart, thermalFanChart] {
+            chart.translatesAutoresizingMaskIntoConstraints = false
+            chart.heightAnchor.constraint(equalToConstant: 38).isActive = true
+        }
+        for child in [title, row, thermalFans, thermalRange, historyTitle, thermalTrendCPU, thermalCPUChart,
+                      thermalTrendGPU, thermalGPUChart, thermalTrendFan, thermalFanChart, thermalSource] {
+            thermalSection.addArrangedSubview(child)
+        }
+    }
+
+    func updateThermal(_ sample: ThermalSnapshot, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        thermalHistory.append((now, sample))
+        thermalHistory.removeAll { $0.time < now - 300 }
+        func stats(_ label: String, _ values: [Double], unit: String) -> String {
+            guard let low = values.min(), let high = values.max() else { return "\(label) —" }
+            let avg = values.reduce(0, +) / Double(values.count)
+            return "\(label)  \(String(format: "%.0f / %.0f / %.0f", low, avg, high)) \(unit)"
+        }
+        thermalTrendCPU.stringValue = stats("CPU", thermalHistory.compactMap { $0.sample.cpu }, unit: "°C")
+        thermalTrendGPU.stringValue = stats("GPU", thermalHistory.compactMap { $0.sample.gpu }, unit: "°C")
+        thermalTrendFan.stringValue = stats("RPM max", thermalHistory.compactMap { $0.sample.fans.compactMap { $0.rpm }.max() }, unit: "RPM")
+        thermalCPUChart.samples = thermalHistory.map { ($0.time, $0.sample.cpu) }
+        thermalGPUChart.samples = thermalHistory.map { ($0.time, $0.sample.gpu) }
+        thermalFanChart.samples = thermalHistory.map { ($0.time, $0.sample.fans.compactMap { $0.rpm }.max()) }
+        thermalFanChart.ceiling = max(1, thermalHistory.compactMap { $0.sample.fans.compactMap { $0.maximum }.max() }.max() ?? 0,
+                                     thermalHistory.compactMap { $0.sample.fans.compactMap { $0.rpm }.max() }.max() ?? 0)
+        for chart in [thermalCPUChart, thermalGPUChart, thermalFanChart] { chart.end = now }
+        thermalCPUChart.toolTip = "0–125 °C · ultimi 5 minuti"
+        thermalGPUChart.toolTip = "0–125 °C · ultimi 5 minuti"
+        thermalFanChart.toolTip = "0–\(Int(thermalFanChart.ceiling)) RPM · ultimi 5 minuti"
+        // Compact range bar for first fan; all fans retain textual details.
+        if let fan = sample.fans.first, let range = fan.rangePercent {
+            thermalRange.update(title: "Range ventola 1", valueText: String(format: "%.0f%%", range), fraction: range / 100)
+            thermalRange.isHidden = false
+        } else {
+            thermalRange.update(title: "Range ventola 1", valueText: "—", fraction: 0)
+            thermalRange.isHidden = true
+        }
+        let cpu = ThermalSnapshot.temperature(sample.cpu)
+        let gpu = ThermalSnapshot.temperature(sample.gpu)
+        thermalSummary.stringValue = "CPU \(cpu) · GPU \(gpu) · \(sample.cooling)"
+        thermalCPU.stringValue = "CPU \(cpu)"
+        thermalGPU.stringValue = "GPU \(gpu)"
+        if sample.fans.isEmpty {
+            thermalFans.stringValue = sample.cooling
+        } else {
+            thermalFans.stringValue = sample.fans.map { fan in
+                let speed = ThermalSnapshot.speed(fan.rpm)
+                let max = ThermalSnapshot.speed(fan.maximum)
+                let pct = fan.percent.map { String(format: "%.0f%%", $0) } ?? "—"
+                let min = ThermalSnapshot.speed(fan.minimum)
+                let range = fan.rangePercent.map { String(format: "%.0f%%", $0) } ?? "—"
+                let margin = ThermalSnapshot.speed(fan.headroom)
+                return "Ventola \(fan.index + 1): \(speed) · \(pct) del max \(max)\nMin \(min) · Range \(range) · Margine \(margin)"
+            }.joined(separator: "\n")
+        }
+        let source = "AppleSMC · massimo dei sensori rilevati (CPU \(sample.cpuCount), GPU \(sample.gpuCount)) · sola lettura"
+        thermalSource.stringValue = [sample.message, source].compactMap { $0 }.joined(separator: "\n")
     }
 
     private func buildCPUColumn() -> NSStackView {
@@ -1993,6 +2286,12 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
     private let popover = NSPopover()
     private let dashboard = DashboardViewController()
 
+    private let thermalQueue = DispatchQueue(label: "menumeter.thermal", qos: .utility)
+    private let thermalSampler = ThermalSampler()
+    private var thermalInFlight = false
+    private var lastThermalFetch: TimeInterval = -.infinity
+    private var latestThermal: ThermalSnapshot?
+
     private var lastTicks: [UInt32]?
     private var cpuHistory: [Double] = []
     private var ramHistory: [Double] = []
@@ -2082,6 +2381,25 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         // Previously the snapshot was delayed until the next 2s timer tick.
         // Start fetching immediately after the popover becomes visible.
         fetchTopProcesses()
+        fetchThermal(force: true)
+    }
+
+    private func fetchThermal(force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let interval: TimeInterval = popover.isShown ? 5 : 15
+        guard !thermalInFlight, force || now - lastThermalFetch >= interval else { return }
+        thermalInFlight = true
+        lastThermalFetch = now
+        thermalQueue.async { [weak self] in
+            guard let self = self else { return }
+            let snapshot = self.thermalSampler.sample()
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.thermalInFlight = false
+                self.latestThermal = snapshot
+                self.dashboard.updateThermal(snapshot)
+            }
+        }
     }
 
     // Mach CPU Load
@@ -2183,12 +2501,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         lastProcessFetch = now
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/bin/ps")
-            task.arguments = ProcessSnapshotParser.arguments
-            var env = ProcessInfo.processInfo.environment
-            env["LC_ALL"] = "C"
-            task.environment = env
+            let task = ProcessSnapshotParser.configuredProcess()
             let pipe = Pipe()
             let errorPipe = Pipe()
             task.standardOutput = pipe
@@ -2205,13 +2518,11 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
                     let stderr = String(data: errorPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
                         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     errorMessage = stderr.isEmpty ? "Errore ps (codice \(task.terminationStatus))" : "Errore ps: \(stderr)"
-                } else if let output = String(data: outputData, encoding: .utf8) {
-                    items = ProcessSnapshotParser.parse(output)
+                } else {
+                    items = ProcessSnapshotParser.parse(outputData)
                     if items.isEmpty {
                         errorMessage = "ps non ha restituito processi validi"
                     }
-                } else {
-                    errorMessage = "Output ps non leggibile (UTF-8)"
                 }
             } catch {
                 errorMessage = "Impossibile eseguire ps: \(error.localizedDescription)"
@@ -2261,6 +2572,13 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
 
         let thermal = thermalStatus()
         lines.append("Stato termico: \(thermal.text)")
+        if let sample = latestThermal {
+            lines.append("ThermalPulse CPU: \(ThermalSnapshot.temperature(sample.cpu)) (\(sample.cpuCount) sensori) · GPU: \(ThermalSnapshot.temperature(sample.gpu)) (\(sample.gpuCount) sensori)")
+            for fan in sample.fans {
+                lines.append("Ventola \(fan.index + 1): \(ThermalSnapshot.speed(fan.rpm)) · min \(ThermalSnapshot.speed(fan.minimum)) · max \(ThermalSnapshot.speed(fan.maximum))")
+            }
+            if let message = sample.message { lines.append(message) }
+        }
 
         if let ram = latestRAMStats {
             let usedGiB = ram.used / gib
@@ -2300,6 +2618,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
     }
 
     @objc private func update() {
+        fetchThermal()
         let cpu = cpuSnapshot()
         let ramData = ramSnapshot()
         let gpuDevices = GPUReader.snapshot()
@@ -2418,7 +2737,21 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
 }
 
 #if MENUMETER_TEST
-// Pure-logic smoke tests: no GUI, no permission prompts, no synthetic swap usage.
+assert(ThermalSampler.group("Tp01") == 0 && ThermalSampler.group("Te05") == 0)
+assert(ThermalSampler.group("Tg0G") == 1 && ThermalSampler.group("TH0A") == nil)
+assert(ThermalSampler.validTemperature(0) == nil && ThermalSampler.validTemperature(64) == 64)
+assert(ThermalSampler.validTemperature(.infinity) == nil && ThermalSampler.validRPM(0) == 0)
+assert(ThermalFan(index: 0, rpm: 1200, maximum: 4800).percent == 25)
+assert(ThermalFan(index: 0, rpm: 1000, maximum: 4900, minimum: 1000).rangePercent == 0)
+assert(ThermalFan(index: 0, rpm: 1000, maximum: 4900, minimum: 1000).headroom == 3900)
+assert(ThermalFan(index: 0, rpm: 4900, maximum: 4900, minimum: 1000).rangePercent == 100)
+assert(ThermalFan(index: 0, rpm: 0, maximum: 4900, minimum: 1000).rangePercent == nil)
+assert(ThermalFan(index: 0, rpm: 1000, maximum: 1000, minimum: 1000).rangePercent == nil)
+assert(ThermalFan(index: 0, rpm: nil, maximum: 4800).percent == nil)
+assert(ThermalFan(index: 0, rpm: 100, maximum: 0).percent == nil)
+assert(ThermalSnapshot(fanCount: 0).cooling == "Senza ventole")
+assert(ThermalSnapshot().cooling == "Ventole —")
+ // Pure-logic smoke tests: no GUI, no permission prompts, no synthetic swap usage.
 let statusCases = [
     MenuBarText.make(cpu: 8, gpu: 0, ram: 69, severity: 0),
     MenuBarText.make(cpu: 100, gpu: 100, ram: 100, severity: 2),
@@ -2494,17 +2827,28 @@ assert(sample[0].pid == 123 && sample[0].rss == 1_073_741_824)
 assert(sample[0].comm == "/usr/local/bin/llama server")
 assert(sample[1].pid == 456 && sample[1].comm == "Google Chrome Helper")
 assert(ProcessSnapshotParser.parse("bogus input\n").isEmpty)
-let psCheck = Process()
-psCheck.executableURL = URL(fileURLWithPath: "/bin/ps")
-psCheck.arguments = ProcessSnapshotParser.arguments
+assert(ProcessSnapshotParser.parse(" 42  3,5  1024 /bin/example\n").first?.cpu == 3.5)
+assert(ProcessSnapshotParser.parse(" 42 -1.0 1024 /bin/example\n").isEmpty)
+var invalidName = Data(" 42 3.5 1024 /bin/".utf8)
+invalidName.append(0xff)
+invalidName.append(contentsOf: "\n 43 1.0 512 /bin/other\n".utf8)
+assert(ProcessSnapshotParser.parse(invalidName).count == 2)
+let psCheck = ProcessSnapshotParser.configuredProcess()
 let psOutput = Pipe()
 psCheck.standardOutput = psOutput
 try psCheck.run()
 let realProcesses = psOutput.fileHandleForReading.readDataToEndOfFile()
 psCheck.waitUntilExit()
 assert(psCheck.terminationStatus == 0)
-assert(!ProcessSnapshotParser.parse(String(data: realProcesses, encoding: .utf8) ?? "").isEmpty,
-       "macOS ps must return at least one parsed RSS process")
+let parsedRealProcesses = ProcessSnapshotParser.parse(realProcesses)
+if parsedRealProcesses.isEmpty {
+    // Print only numeric column prefixes, not executable paths or arguments.
+    let preview = String(decoding: realProcesses, as: UTF8.self).split(whereSeparator: \.isNewline).prefix(4).map {
+        $0.split(whereSeparator: \.isWhitespace).prefix(3).joined(separator: " ")
+    }.joined(separator: " | ")
+    FileHandle.standardError.write(Data("ps parse failure: \(realProcesses.count) bytes; numeric column preview: \(preview)\n".utf8))
+}
+assert(!parsedRealProcesses.isEmpty, "macOS ps must return at least one parsed RSS process")
 let normal = MemoryHealthAnalyzer.assess(pressureLevels: Array(repeating: 1, count: 30), swapRates: Array(repeating: 0, count: 30))
 assert(normal.severity == 0 && normal.status == "Memoria stabile")
 let briefYellow = MemoryHealthAnalyzer.assess(pressureLevels: [1, 1, 2, 2], swapRates: [0, 0, 0, 0])
@@ -2528,6 +2872,9 @@ assert(recovered.severity == 0)
 _ = NSApplication.shared
 let layoutProbe = DashboardViewController()
 let layoutRoot = layoutProbe.view
+layoutProbe.updateThermal(ThermalSnapshot(cpu: 64, gpu: 71, cpuCount: 2, gpuCount: 1, fanCount: 1, fans: [ThermalFan(index: 0, rpm: 1200, maximum: 4800)]))
+assert(layoutProbe.thermalSummary.stringValue.contains("64 °C"))
+assert(layoutProbe.thermalFans.stringValue.contains("25%"))
 assert(layoutRoot.fittingSize.width >= 540)
 layoutProbe.updateTopProcesses(samples: mockProcesses, error: nil)
 assert(layoutProbe.topProcesses.arrangedSubviews.count >= 4)
