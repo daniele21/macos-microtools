@@ -219,7 +219,7 @@ private final class OpaqueClipPanel: NSView {
 }
 
 final class TerminalClipApp: NSObject {
-    private let status = NSStatusBar.system.statusItem(withLength: 24)
+    private let status = PulseMenuBar.makeIcon()
     private let popover = NSPopover()
     private var hotkey: EventHotKeyRef?
     private var hotkeyHandler: EventHandlerRef?
@@ -232,9 +232,8 @@ final class TerminalClipApp: NSObject {
     override init() {
         super.init()
         let button = status.button
-        button?.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "TerminalClip")?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
-        button?.imagePosition = .imageOnly
-        button?.imageScaling = .scaleNone
+        PulseMenuBar.applyIcon(button, symbol: "terminal")
+        button?.setAccessibilityLabel("TerminalClip")
         button?.toolTip = "TerminalClip · ⌘⌥C per copiare l'output"
         button?.target = self
         button?.action = #selector(togglePopover)
@@ -537,12 +536,12 @@ final class TerminalClipApp: NSObject {
         feedbackSequence += 1
         let sequence = feedbackSequence
         info.stringValue = message
-        status.button?.image = NSImage(
-            systemSymbolName: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-            accessibilityDescription: message)
+        PulseMenuBar.applyIcon(status.button, symbol: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+        status.button?.setAccessibilityLabel(message)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self = self, self.feedbackSequence == sequence else { return }
-            self.status.button?.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "TerminalClip")?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+            PulseMenuBar.applyIcon(self.status.button, symbol: "terminal")
+            self.status.button?.setAccessibilityLabel("TerminalClip")
         }
     }
     deinit {
