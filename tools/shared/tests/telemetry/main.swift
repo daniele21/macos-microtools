@@ -50,3 +50,13 @@ try PulseTelemetry.append(power(0), root: root)
 try PulseTelemetry.append(power(5), root: root)
 assert(PulseTelemetry.recent("powerpulse", since: now, now: now.addingTimeInterval(10), root: root).count == 2)
 print("Power correlation and bounded archive reader tests passed")
+
+var resourceSample = result
+assert(resourceSample.gpuSystemPercent == nil && resourceSample.ramPercent == nil)
+resourceSample.gpuSystemPercent = 72
+resourceSample.physicalRAMBytes = 620 * 1024 * 4
+assert(resourceSample.gpuSystemPercent == 72 && resourceSample.ramPercent == 25)
+resourceSample.physicalRAMBytes = 0
+assert(resourceSample.ramPercent == nil)
+assert(offline.ramPercent == nil)
+print("Korgis resource scope and missing-value tests passed")
