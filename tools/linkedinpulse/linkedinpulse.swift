@@ -177,15 +177,8 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         PulseMenuBar.applyIcon(statusItem, image: image)
         button.target = self
         button.action = #selector(togglePopover)
-        dot.translatesAutoresizingMaskIntoConstraints = false
         dot.isHidden = true
-        button.addSubview(dot)
-        NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 7),
-            dot.heightAnchor.constraint(equalToConstant: 7),
-            dot.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -PulseMenuBar.side),
-            dot.topAnchor.constraint(equalTo: button.topAnchor, constant: 2)
-        ])
+        PulseMenuBar.attachBadge(dot, to: statusItem)
         setState(.unknown)
     }
 
