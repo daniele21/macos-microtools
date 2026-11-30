@@ -13,7 +13,7 @@ make test-pulsehub && make refresh-pulsehub
 Quit PulseHub before refreshing its binary. Login switches configure the next GUI login; existing agents are preserved. The RunnerPulse observer is not managed. External dependencies and TerminalClip shell integration are not installed automatically. See [BRAND.md](BRAND.md).
 
 ## LEDPulse
-Install the protected helper once from the LEDPulse branch with `make -C tools/ledpulse install-helper`. The separate card reads its configured policy from the root-owned state file and changes it using four fixed `sudo -n` commands. It never prompts for or stores a password, executes checkout code as root, or claims physical LED state. Auto / On / Off / Night (22:00–07:00). ThermalPulse remains in MenuMeter. See PR #34 for the LEDPulse backend.
+Install the protected helper once from the LEDPulse branch with `make -C tools/ledpulse install-helper`. The separate card reads its configured policy from the root-owned state file and changes it using four fixed `sudo -n` commands. It never prompts for or stores a password, executes checkout code as root, or claims physical LED state. Auto / On / Off / Night (22:00–07:00). SystemPulse retains the menumeter binary identity; ThermalPulse is an independent opt-in app. See PR #34 for the LEDPulse backend.
 
 ## Social tools
 LinkedInPulse and WhatsPulse are discovered from main using the standard build contract. Install, start, stop, update and configure launch at login from their cards. Their WebKit sessions and notification settings remain independent; PulseHub does not read messages or credentials. WhatsPulse remains opt-in, and live badge delivery depends on the sites and WebKit.

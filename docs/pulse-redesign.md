@@ -1,0 +1,3 @@
+# Pulse modular monitoring rollout
+
+SystemPulse owns resource contention and process attribution; ThermalPulse owns sensor readings and cooling; PowerPulse will own explicitly scoped energy measurements and persistent history. PowerPulse is deferred until a reliable, hardware-validated measurement source is selected. Do not equate SoC power with wall power. PulseHub remains install/update/login management, not a sensor daemon. Shared native UI tokens and read-only SMC infrastructure are reused. Validate all three menubar modes with 0/100/missing values, overview sizing, resource navigation, process row expansion, thermal sensor availability and fanless readings on physical Mac. No automatic migration to running ThermalPulse; opt in independently.

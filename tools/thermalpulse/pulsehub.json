@@ -1,0 +1,5 @@
+{
+  "detail": "Temperature, fan RPM and thermal history",
+  "symbol": "thermometer.medium",
+  "loginLabel": "com.daniele.thermalpulse"
+}
