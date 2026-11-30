@@ -1748,9 +1748,7 @@ private struct RunnerPulseDiagnosticsView: View {
 }
 
 final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
-    // Initial width; the shared renderer fits the current label.
-    private static let menuWidth = PulseMenuBar.width(["4/4", "—/4", "99+"])
-    private let item = PulseMenuBar.make(width: RunnerPulseAppDelegate.menuWidth)
+    private let item = PulseMenuBar.make()
     private let popover = NSPopover()
     private let state = RunnerPulseState()
     private var subscriptions = Set<AnyCancellable>()
