@@ -42,20 +42,20 @@ final class PowerWorker {
     init(directory: URL) { self.directory = directory }
     func tick() -> PowerPresentation {
         let sample = sampler.sample()
-        var error: String?
+        var archiveError: String?
         do {
             if archive == nil { archive = try PowerArchive(directory: directory, now: sample.time) }
             try archive?.append(sample)
-        } catch { error = "Storico non salvato: " + error.localizedDescription }
+        } catch { archiveError = "Storico non salvato: " + error.localizedDescription }
         guard let source = sample.source, let archive = archive else {
-            return PowerPresentation(reading: sample, today: nil, recent: [], history: "Nessuna fonte di potenza disponibile", error: error)
+            return PowerPresentation(reading: sample, today: nil, recent: [], history: "Nessuna fonte di potenza disponibile", error: archiveError)
         }
         let today = archive.aggregate(day: archive.dayKey(sample.time), source: source)
         let rows = archive.lastDays(now: sample.time).map { day -> String in
             guard let a = archive.aggregate(day: day, source: source), a.observedSeconds > 0 else { return day + "   —" }
             return day + String(format: "   %.2f Wh · %.1f W medi · %.0f min", a.wattHours, a.averageWatts ?? 0, a.observedSeconds / 60)
         }
-        return PowerPresentation(reading: sample, today: today, recent: archive.recent(now: sample.time, seconds: 3600, source: source), history: rows.joined(separator: "\n"), error: error)
+        return PowerPresentation(reading: sample, today: today, recent: archive.recent(now: sample.time, seconds: 3600, source: source), history: rows.joined(separator: "\n"), error: archiveError)
     }
 }
 final class PowerDashboard: NSViewController {
