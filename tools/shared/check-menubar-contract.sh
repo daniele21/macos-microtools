@@ -13,6 +13,10 @@ for path in "${files[@]}"; do
         echo "ERROR: $path bypasses the shared menu-bar width policy." >&2
         failed=1
     fi
+    if grep -nE '(statusItem|status|item|korgisItem)\??\.button\??\.(title|attributedTitle|image|imagePosition|imageScaling|alignment)[[:space:]]*=' "$path"; then
+        echo "ERROR: $path sets status content outside the shared renderer." >&2
+        failed=1
+    fi
     if grep -qE 'PulseMenuBar\.make[[:space:]]*\(' "$path"; then
         if ! grep -qE 'PulseMenuBar\.apply(Icon|Mixed|NativeTitle)?[[:space:]]*\(' "$path"; then
             echo "ERROR: $path creates a menu item but does not use a content-fitting renderer." >&2
