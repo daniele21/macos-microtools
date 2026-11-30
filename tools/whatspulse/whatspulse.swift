@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import UserNotifications
+import Darwin
 
 private let homeURL = URL(string: "https://web.whatsapp.com/")!
 
@@ -430,6 +431,28 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
     }
 }
 
+// Hold an advisory lock for the entire app lifetime. The kernel releases it
+// on exit or crash; never unlink the lock file while another instance may hold it.
+private enum WhatsPulseInstance {
+    static func acquire(at url: URL) throws -> Int32? {
+        let fd = Darwin.open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+        let code = errno
+        Darwin.close(fd)
+        if code == EWOULDBLOCK || code == EAGAIN { return nil }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+
+    static func acquire() throws -> Int32? {
+        let folder = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/WhatsPulse", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        return try acquire(at: folder.appendingPathComponent("instance.lock"))
+    }
+}
+
 @main
 struct WhatsPulse {
     @MainActor static func main() {
@@ -453,9 +476,26 @@ struct WhatsPulse {
             precondition(!UnreadSignal.shouldNotify(previous: nil, current: 2, panelVisible: false))
             precondition(!UnreadSignal.shouldNotify(previous: 1, current: 2, panelVisible: true))
             precondition(!UnreadSignal.shouldNotify(previous: 2, current: 2, panelVisible: false))
-            print("WhatsPulse navigation and unread signal tests passed")
+            let testLock = FileManager.default.temporaryDirectory.appendingPathComponent("whatspulse-lock-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: testLock) }
+            let first = try! WhatsPulseInstance.acquire(at: testLock)!
+            let duplicate = try! WhatsPulseInstance.acquire(at: testLock)
+            precondition(duplicate == nil)
+            Darwin.close(first)
+            let reopened = try! WhatsPulseInstance.acquire(at: testLock)!
+            Darwin.close(reopened)
+            print("WhatsPulse navigation, unread signal and single-instance tests passed")
             return
         }
+        let lock: Int32
+        do {
+            guard let acquired = try WhatsPulseInstance.acquire() else { return }
+            lock = acquired
+        } catch {
+            fputs("WhatsPulse: cannot acquire instance lock: \(error)\n", stderr)
+            return
+        }
+        defer { Darwin.close(lock) }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
