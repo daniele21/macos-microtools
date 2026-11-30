@@ -144,8 +144,7 @@ final class PowerDashboard: NSViewController {
     }
 }
 final class PowerPulse: NSObject {
-    private static let menuWidth = PulseMenuBar.width(["99.9 W", "1000 W", "— W"])
-    private let item = PulseMenuBar.make(width: PowerPulse.menuWidth)
+    private let item = PulseMenuBar.make()
     static func menuLabel(_ watts: Double?) -> String {
         guard let watts = watts else { return "— W" }
         return watts >= 99.95 ? String(format: "%.0f W", watts) : String(format: "%.1f W", watts)
@@ -244,6 +243,10 @@ for (symbol, labels, oldWidth) in menuCases {
 }
 assert(PulseMenuBar.width(["9.5 W"]) < PulseMenuBar.width(["1000 W"]))
 assert(PulseMenuBar.width([""]) < PulseMenuBar.width(["4/4"]))
+for symbol in ["sun.max.fill", "terminal", "checkmark.circle.fill"] {
+    guard let icon = PulseMenuBar.symbol(symbol, pointSize: 14) else { fatalError("Missing symbol") }
+    assert(PulseMenuBar.iconOnlyWidth(icon) == ceil(icon.size.width) + 2 * PulseMenuBar.side)
+}
 let tightTitle = PulseMenuBar.text("9.5 W")
 assert(PulseMenuBar.nativeWidth([tightTitle]) == ceil(tightTitle.size().width) + 2 * PulseMenuBar.side)
 let probe = PowerDashboard(directory: tmp)
