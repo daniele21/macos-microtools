@@ -134,8 +134,10 @@ enum PulseSize: Int, CaseIterable {
         precondition(PulseTab.openingTab(remember: false, stored: 1) == .notifications)
         precondition(PulseTab.openingTab(remember: true, stored: 1) == .messages)
         precondition(PulseTab.openingTab(remember: true, stored: 99) == .notifications)
-        precondition(PulseSize.standard.fitting(CGSize(width: 1440, height: 900)) == CGSize(width: 480, height: 680))
-        precondition(PulseSize.large.fitting(CGSize(width: 500, height: 600)) == CGSize(width: 476, height: 556))
+        let standardSize = PulseSize.standard.fitting(CGSize(width: 1440, height: 900))
+        precondition(standardSize.width == 480 && standardSize.height == 680)
+        let constrainedSize = PulseSize.large.fitting(CGSize(width: 500, height: 600))
+        precondition(constrainedSize.width == 476 && constrainedSize.height == 556)
         print("LinkedInPulse core and presentation tests passed")
     }
 }
