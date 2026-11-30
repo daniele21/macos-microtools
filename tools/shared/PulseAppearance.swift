@@ -187,6 +187,16 @@ enum PulseAppearanceStore {
         guard config.version == 1 else {
             throw NSError(domain: "PulseAppearance", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unsupported appearance configuration version."])
         }
+        for (id, style) in config.overrides {
+            if let rule = style.rule {
+                let maximum = PulseAppearanceMetric.forItem(id)?.max ?? 1_000_000
+                guard rule.first.isFinite, rule.second.isFinite, rule.first >= 0,
+                      rule.second <= maximum, rule.second - rule.first >= 1,
+                      [rule.lowColor, rule.mediumColor, rule.highColor].allSatisfy({ PulseAppearanceStyle.rgb($0) != nil }) else {
+                    throw NSError(domain: "PulseAppearance", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid dynamic appearance rule for " + id])
+                }
+            }
+        }
         return config
     }
     static func save(_ config: PulseAppearanceConfig, to file: URL = url) throws {

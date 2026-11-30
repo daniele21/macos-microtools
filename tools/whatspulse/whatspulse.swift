@@ -376,7 +376,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
         UNUserNotificationCenter.current().delegate = self
         controller.onUnread = { [weak self] count in
             guard let self = self, let button = self.item.button else { return }
-            PulseMenuBar.apply(self.item, symbol: "message", label: UnreadSignal.badge(count))
+            PulseMenuBar.apply(self.item, symbol: "message", label: UnreadSignal.badge(count),
+                               unread: (count ?? 0) > 0)
             button.toolTip = count.map { "WhatsPulse — unread indicator: \($0)" } ?? "WhatsPulse — unread status unavailable"
             button.setAccessibilityLabel(button.toolTip ?? "WhatsPulse")
         }

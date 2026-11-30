@@ -325,7 +325,7 @@ status-llmpulse-login:
 # PulseHub: standalone desktop launcher, not a menu-bar status item.
 .PHONY: build-pulsehub install-pulsehub refresh-pulsehub test-pulsehub
 PULSEHUB_TARGET = $(shell uname -m)-apple-macosx13.0
-PULSEHUB_SOURCES = tools/shared/PulseAppearance.swift tools/pulsehub/AppearanceView.swift tools/shared/PulseTelemetry.swift tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/PulseBrand.swift tools/pulsehub/pulsehub.swift
+PULSEHUB_SOURCES = $(PULSE_MENU_UI) tools/pulsehub/AppearanceView.swift tools/shared/PulseTelemetry.swift tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/PulseBrand.swift tools/pulsehub/pulsehub.swift
 PULSEHUB_ASSETS = tools/pulsehub/assets/render-brand.swift tools/pulsehub/build-icon.sh
 
 bin/PulseHub.app/Contents/MacOS/PulseHub: $(PULSEHUB_SOURCES) $(PULSEHUB_ASSETS) tools/pulsehub/Info.plist | bin

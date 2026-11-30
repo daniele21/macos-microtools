@@ -45,6 +45,10 @@ precondition(PulseAppearanceItem.items(toolID: "llmpulse", name: "LLMPulse", sym
 precondition(PulseAppearanceItem.items(toolID: "future", name: "Future", symbol: "app").first?.id == "future")
 try Data("bad json".utf8).write(to: file)
 do { _ = try PulseAppearanceStore.load(from: file); fatalError("Corruption accepted") } catch {}
+var invalid = config
+invalid.overrides["powerpulse"] = .init(rule: .init(first: 2000, second: 3000))
+try PulseAppearanceStore.save(invalid, to: file)
+do { _ = try PulseAppearanceStore.load(from: file); fatalError("Invalid thresholds accepted") } catch {}
 config.version = 2
 try PulseAppearanceStore.save(config, to: file)
 do { _ = try PulseAppearanceStore.load(from: file); fatalError("Unsupported version accepted") } catch {}

@@ -43,6 +43,24 @@ struct PulseMenuLayoutTests {
         PulseMenuBar.attachBadge(badge, to: item)
         precondition(item.length == width)
         precondition(badge.superview === item.button)
-        print("Shared menu layout: template, colored, icon-only and badge tests passed")
+        let payload = PulseMenuBar.Content(icon: PulseMenuBar.symbol("bolt"), title: PulseMenuBar.text("0"), native: .template, metric: 20, unread: true)
+        let custom = PulseAppearanceStyle(symbol: "flame", iconColor: "FFFFFF", textColor: "FFFFFF",
+                                          backgroundColor: "123456", background: .solid, shape: .pill)
+        PulseMenuBar.render(item, content: payload, id: "powerpulse", style: custom)
+        precondition(item.length == width)
+        precondition(item.button?.image == nil)
+        precondition(badge.superview === item.button)
+        var iconOnly = custom
+        iconOnly.mode = .icon
+        PulseMenuBar.render(item, content: payload, id: "powerpulse", style: iconOnly)
+        precondition(item.length == PulseMenuBar.nativeInsets + PulseMenuBar.iconWidth)
+        var valueOnly = custom
+        valueOnly.mode = .value
+        PulseMenuBar.render(item, content: payload, id: "powerpulse", style: valueOnly)
+        precondition(item.length == textOnlyWidth)
+        PulseMenuBar.render(item, content: payload, id: "powerpulse", style: .init())
+        precondition(item.length == width && item.button?.image?.isTemplate == true)
+        precondition(badge.superview === item.button)
+        print("Shared menu layout: native, colored, custom styles, icon-only, value-only and badge tests passed")
     }
 }

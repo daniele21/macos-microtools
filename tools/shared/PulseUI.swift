@@ -109,11 +109,11 @@ enum PulseMenuBar {
         button.alignment = .center
         button.image = image
     }
-    static func apply(_ item: NSStatusItem, symbol: String, label: String, metric: Double? = nil) {
-        apply(item, icon: self.symbol(symbol), title: text(label), metric: metric)
+    static func apply(_ item: NSStatusItem, symbol: String, label: String, metric: Double? = nil, unread: Bool = false) {
+        apply(item, icon: self.symbol(symbol), title: text(label), metric: metric, unread: unread)
     }
-    static func apply(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString, metric: Double? = nil) {
-        submit(item, content: .init(icon: icon, title: title, native: .template, metric: metric))
+    static func apply(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString, metric: Double? = nil, unread: Bool = false) {
+        submit(item, content: .init(icon: icon, title: title, native: .template, metric: metric, unread: unread))
     }
     private static func applyTemplate(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString) {
         let w = icon == nil ? nativeWidth([title]) : width(attributed: [title])
@@ -156,7 +156,7 @@ enum PulseMenuBar {
     }
     private static func applyColored(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString,
                                      style: PulseAppearanceStyle = .init(), tintOriginal: Bool = false,
-                                     accent: String? = nil) {
+                                     accent: String? = nil, unread: Bool = false) {
         resize(item, width: nativeWidth([title], icon: icon == nil ? 0 : iconWidth))
         guard let button = item.button else { return }
         button.title = ""
@@ -175,16 +175,18 @@ enum PulseMenuBar {
         view.style = style
         view.tintOriginal = tintOriginal
         view.accent = accent
+        view.unread = unread
         view.needsDisplay = true
     }
 
-    fileprivate struct Content {
+    struct Content {
         enum Native { case template, icon, colored }
         let icon: NSImage?
         let title: NSAttributedString
         let native: Native
         var preserveSymbol = false
         var metric: Double? = nil
+        var unread = false
     }
 
     private static func submit(_ item: NSStatusItem, content: Content) {
@@ -193,7 +195,7 @@ enum PulseMenuBar {
         }
     }
 
-    fileprivate static func render(_ item: NSStatusItem, content: Content, id: String?, style configured: PulseAppearanceStyle) {
+    static func render(_ item: NSStatusItem, content: Content, id: String?, style configured: PulseAppearanceStyle) {
         let style = configured.resolved(metric: content.metric).visualStyle
         if style == .init() {
             switch content.native {
@@ -222,7 +224,7 @@ enum PulseMenuBar {
         }
         applyColored(item, icon: icon, title: title, style: style,
                      tintOriginal: content.native == .template,
-                     accent: descriptor?.accent)
+                     accent: descriptor?.accent, unread: content.unread && title.length == 0)
     }
 
     fileprivate static func color(_ hex: String?) -> NSColor? {
@@ -239,6 +241,7 @@ private final class PulseMenuContentView: NSView {
     var style = PulseAppearanceStyle()
     var tintOriginal = false
     var accent: String?
+    var unread = false
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -247,7 +250,7 @@ private final class PulseMenuContentView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         let background = PulseMenuBar.color(style.backgroundColor ?? accent) ?? NSColor.controlAccentColor
-        var foreground = NSColor.labelColor
+        var foreground = (superview as? NSStatusBarButton)?.contentTintColor ?? NSColor.labelColor
         if style.background != .none {
             // Keep the existing horizontal inset; the background does not add width.
             let rect = NSRect(x: bounds.minX, y: bounds.midY - PulseMenuBar.height / 2,
@@ -279,6 +282,15 @@ private final class PulseMenuContentView: NSView {
             renderedIcon = tinted
         }
         PulseMenuBar.draw(in: bounds, icon: renderedIcon, title: renderedTitle, padding: PulseMenuBar.side)
+        if unread {
+            // When the user hides the numeric unread label, keep its signal
+            // as a compact dot without reserving any additional width.
+            let diameter: CGFloat = 5
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: NSRect(x: bounds.maxX - PulseMenuBar.side - diameter,
+                                      y: bounds.midY + PulseMenuBar.height / 2 - diameter,
+                                      width: diameter, height: diameter)).fill()
+        }
     }
 }
 

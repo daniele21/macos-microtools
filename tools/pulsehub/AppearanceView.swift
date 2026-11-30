@@ -273,17 +273,18 @@ struct PulseAppearanceView: View {
             (style.mode == .value && item.sample.isEmpty) ||
             (style.mode == .native && (item.nativeHasIcon || style.symbol != nil))
         let showText = style.mode != .icon && !item.sample.isEmpty
-        return HStack(spacing: 2) {
+        return HStack(spacing: PulseMenuBar.gap) {
             if showIcon {
-                Image(systemName: style.symbol ?? item.symbol).font(.system(size: 12, weight: .medium))
+                Image(systemName: style.symbol ?? item.symbol).font(.system(size: PulseMenuBar.iconWidth, weight: .medium))
+                    .frame(width: PulseMenuBar.iconWidth)
                     .foregroundColor(color(style.iconColor, fallback: auto))
             }
             if showText {
-                Text(item.sample).font(.system(size: 11, weight: .medium).monospacedDigit())
+                Text(item.sample).font(.system(size: PulseMenuBar.font.pointSize, weight: .medium).monospacedDigit())
                     .foregroundColor(color(style.textColor, fallback: auto))
             }
-        }.padding(.horizontal, 2).frame(height: 18)
+        }.padding(.horizontal, PulseMenuBar.side).frame(height: PulseMenuBar.height)
             .background(style.background == .none ? Color.clear : background.opacity(style.background == .tint ? 0.22 : 1))
-            .cornerRadius(style.shape == .pill ? 9 : 4)
+            .cornerRadius(style.shape == .pill ? PulseMenuBar.height / 2 : 4)
     }
 }
