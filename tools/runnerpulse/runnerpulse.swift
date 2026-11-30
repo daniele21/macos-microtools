@@ -1758,7 +1758,7 @@ final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         if let button = item.button {
-            PulseMenuBar.apply(button, symbol: "server.rack", label: "—/4", width: Self.menuWidth)
+            PulseMenuBar.apply(item, symbol: "server.rack", label: "—/4")
             button.target = self
             button.action = #selector(togglePopover)
             button.toolTip = "RunnerPulse · GitHub self-hosted runners"
@@ -1785,18 +1785,18 @@ final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
             let live = state.localSnapshots.filter { $0.isFresh() }
             let active = live.filter { $0.isRunning }.count
             let counts = RunnerPulseLocalPolicy.overview(live)
-            PulseMenuBar.apply(button, symbol: "server.rack", label: "\(counts.running)/4", width: Self.menuWidth)
+            PulseMenuBar.apply(item, symbol: "server.rack", label: "\(counts.running)/4")
             button.contentTintColor = counts.other > 0 ? .systemOrange : nil
             button.toolTip = "RunnerPulse locale · \(counts.running) attivi, \(counts.idle) disponibili, \(counts.other) da verificare"
         } else if !state.configured {
-            PulseMenuBar.apply(button, symbol: "server.rack", label: "—/4", width: Self.menuWidth)
+            PulseMenuBar.apply(item, symbol: "server.rack", label: "—/4")
             button.contentTintColor = .systemOrange
             button.toolTip = state.hasStaleLocalTelemetry
                 ? "RunnerPulse · telemetria locale scaduta (observer da verificare)"
                 : "RunnerPulse · monitor locale non disponibile"
         } else {
             let label = snapshot.running.isEmpty ? "" : (snapshot.running.count > 99 ? "99+" : String(snapshot.running.count))
-            PulseMenuBar.apply(button, symbol: "server.rack", label: label, width: Self.menuWidth)
+            PulseMenuBar.apply(item, symbol: "server.rack", label: label)
             button.contentTintColor = state.hasStaleLocalTelemetry ||
                 snapshot.offlineCount > 0 || !snapshot.errors.isEmpty ? .systemOrange : nil
             button.toolTip = state.hasStaleLocalTelemetry
