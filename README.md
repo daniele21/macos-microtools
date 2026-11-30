@@ -27,6 +27,10 @@ Most modern macOS utilities suffer from feature creep: multi-gigabyte Electron r
 | [**PortPulse**](tools/portpulse/) | Monitor TCP listening ports, process owners and non-loopback bindings; optional safe SIGTERM after confirmation. | MVP (v0.1) |
 | [**LLMPulse**](tools/llmpulse/) | Track native Codex, Claude Code and Antigravity quota windows and reset countdowns from the macOS menu bar. | MVP (v0.1) |
 
+| [**PulseHub**](tools/pulsehub/) | Desktop launcher for installing, starting, stopping and updating tools discovered on main. | MVP |
+| [**LinkedInPulse**](tools/linkedinpulse/) | LinkedIn notifications and persistent native WebKit viewer. | Experimental (v0.1) |
+| [**WhatsPulse**](tools/whatspulse/) | WhatsApp Web viewer with unread activity and optional native notifications. | Experimental (v0.2; opt-in install) |
+
 *More tools (AI VRAM monitor and sleep toggles) are planned.*
 
 ---
@@ -118,3 +122,7 @@ DisplayPulse supports optional m1ddc for real hardware brightness and a built-in
 ## PortPulse
 
 PortPulse runs entirely in the menu bar and polls TCP listeners every 5 seconds. An orange icon identifies non-loopback bindings (not necessarily Internet-accessible). Open its popover to search, filter, copy details or safely request SIGTERM with confirmation and process revalidation. Use `make test-portpulse`, `make install-portpulse`, `make refresh-portpulse`, and `make enable-portpulse-login` to start automatically at GUI login. See [PortPulse](tools/portpulse/README.md) for safety limitations.
+
+## Social tools in PulseHub
+
+Run `make refresh-pulsehub`, open PulseHub and use **Sync main** to discover LinkedInPulse and WhatsPulse. Install and start each tool explicitly; login launch is optional. Standalone commands: `make test-linkedinpulse`, `make refresh-linkedinpulse`, `make test-whatspulse`, `make refresh-whatspulse`. WhatsPulse remains excluded from aggregate `make install`. See each tool's README for WebKit session and badge limitations.

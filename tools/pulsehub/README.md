@@ -6,7 +6,7 @@ The catalog checks main on launch, every five minutes while open, and with Sync 
 
 Updates are detected by the Git tree of the tool, shared sources, and the root Makefile; shared/Makefile changes conservatively flag all tracked installs. A receipt records the fingerprint and executable file metadata on successful install/rebuild. Previously installed or externally replaced executables are untracked until rebuilt by PulseHub. Sync updates the catalog, not running binaries; use Update or Rebuild to install deliberately. Build before stopping, preserve prior running state, and verify bundle identity/signature. Offline, the last verified main checkout can be used, with visible status. Failed initial sync blocks installation. No auto-update while closed, no self-updater for the PulseHub binary.
 
-Install locally from the launcher branch until its PR is merged:
+Install locally from main:
 ```sh
 make test-pulsehub && make refresh-pulsehub
 ```
@@ -14,3 +14,6 @@ Quit PulseHub before refreshing its binary. Login switches configure the next GU
 
 ## LEDPulse
 Install the protected helper once from the LEDPulse branch with `make -C tools/ledpulse install-helper`. The separate card reads its configured policy from the root-owned state file and changes it using four fixed `sudo -n` commands. It never prompts for or stores a password, executes checkout code as root, or claims physical LED state. Auto / On / Off / Night (22:00–07:00). ThermalPulse remains in MenuMeter. See PR #34 for the LEDPulse backend.
+
+## Social tools
+LinkedInPulse and WhatsPulse are discovered from main using the standard build contract. Install, start, stop, update and configure launch at login from their cards. Their WebKit sessions and notification settings remain independent; PulseHub does not read messages or credentials. WhatsPulse remains opt-in, and live badge delivery depends on the sites and WebKit.
