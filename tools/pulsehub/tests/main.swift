@@ -11,6 +11,19 @@ let port = specs.first { $0.id == "portpulse" }!
 precondition(port.executable(in: port.installedURL(home: home)).path.hasSuffix("/PortPulse.app/Contents/MacOS/PortPulse"))
 precondition(port.loginLabel == "com.daniele.portpulse")
 precondition(specs.first { $0.id == "runnerpulse" }!.loginLabel != "com.daniele.runnerpulse.observer")
+for (id, name, label, symbol) in [
+    ("linkedinpulse", "LinkedInPulse", "com.daniele.linkedinpulse", "person.crop.rectangle"),
+    ("whatspulse", "WhatsPulse", "com.daniele.whatspulse", "bubble.left.and.bubble.right")
+] {
+    guard let tool = specs.first(where: { $0.id == id }) else {
+        fatalError("Missing social tool in main catalog: \(id)")
+    }
+    precondition(tool.name == name && tool.bundle == label && tool.loginLabel == label)
+    precondition(tool.buildTarget == "build-\(id)")
+    precondition(tool.artifact == "bin/\(name).app")
+    precondition(tool.installedURL(home: home).path == home.path + "/.local/opt/\(name).app")
+    precondition(tool.symbol == symbol && tool.detail != "macOS utility")
+}
 for tool in specs {
     let data = try PropertyListSerialization.data(fromPropertyList: tool.loginPlist(home: home), format: .xml, options: 0)
     let decoded = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]

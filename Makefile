@@ -349,3 +349,94 @@ test-pulsehub: | bin
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-pulsehub && plutil -lint bin/PulseHub.app/Contents/Info.plist && codesign --verify --strict bin/PulseHub.app && test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/PulseHub.app/Contents/Info.plist)" = false; fi
 	@/bin/bash -n tools/pulsehub/build-icon.sh
 	@if [ "$$(uname -s)" = Darwin ]; then test -s bin/PulseHub.app/Contents/Resources/PulseHub.icns && test -s bin/PulseHub.app/Contents/Resources/PulseHubMark.png && test "$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' bin/PulseHub.app/Contents/Info.plist)" = PulseHub.icns; fi
+
+# LinkedInPulse: AppKit + persistent WebKit, no external dependencies.
+.PHONY: build-linkedinpulse test-linkedinpulse install-linkedinpulse refresh-linkedinpulse uninstall-linkedinpulse
+
+LINKEDINPULSE_SWIFT_TARGET = $(shell uname -m)-apple-macosx13.0
+LINKEDINPULSE_APP = bin/LinkedInPulse.app
+LINKEDINPULSE_INSTALL = $(HOME)/.local/opt/LinkedInPulse.app
+
+$(LINKEDINPULSE_APP)/Contents/MacOS/LinkedInPulse: tools/linkedinpulse/linkedinpulse.swift tools/linkedinpulse/Info.plist | bin
+	mkdir -p "$(LINKEDINPULSE_APP)/Contents/MacOS"
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(LINKEDINPULSE_SWIFT_TARGET) -framework AppKit -framework WebKit tools/linkedinpulse/linkedinpulse.swift -o "$@"
+	cp tools/linkedinpulse/Info.plist "$(LINKEDINPULSE_APP)/Contents/Info.plist"
+	codesign --force --sign - "$(LINKEDINPULSE_APP)"
+
+build-linkedinpulse: $(LINKEDINPULSE_APP)/Contents/MacOS/LinkedInPulse
+
+test-linkedinpulse: | bin
+	$(SWIFTC) -parse-as-library -D LINKEDINPULSE_TEST tools/linkedinpulse/linkedinpulse.swift -o bin/linkedinpulse-tests
+	./bin/linkedinpulse-tests
+	@if [ "$$(uname -s)" = Darwin ]; then \
+		$(MAKE) build-linkedinpulse && \
+		plutil -lint "$(LINKEDINPULSE_APP)/Contents/Info.plist" && \
+		test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$(LINKEDINPULSE_APP)/Contents/Info.plist")" = true && \
+		codesign --verify "$(LINKEDINPULSE_APP)"; \
+	fi
+
+install-linkedinpulse: build-linkedinpulse
+	mkdir -p "$(HOME)/.local/opt"
+	rm -rf "$(LINKEDINPULSE_INSTALL)"
+	ditto "$(LINKEDINPULSE_APP)" "$(LINKEDINPULSE_INSTALL)"
+	@echo "✓ LinkedInPulse installed to $(LINKEDINPULSE_INSTALL)"
+
+refresh-linkedinpulse:
+	$(MAKE) -B build-linkedinpulse
+	@pkill -x LinkedInPulse 2>/dev/null || true
+	$(MAKE) install-linkedinpulse
+	@open -n "$(LINKEDINPULSE_INSTALL)"
+
+uninstall-linkedinpulse:
+	-pkill -x LinkedInPulse 2>/dev/null
+	rm -rf "$(LINKEDINPULSE_INSTALL)"
+	@echo "✓ LinkedInPulse removed (WebKit session data retained)"
+
+build: build-linkedinpulse
+install: install-linkedinpulse
+uninstall: uninstall-linkedinpulse
+
+# WhatsPulse: experimental opt-in native WhatsApp Web wrapper.
+.PHONY: build-whatspulse install-whatspulse refresh-whatspulse test-whatspulse uninstall-whatspulse
+WHATSPULSE_TARGET = $(shell uname -m)-apple-macosx13.0
+bin/WhatsPulse.app/Contents/MacOS/WhatsPulse: tools/whatspulse/whatspulse.swift tools/whatspulse/Info.plist | bin
+	mkdir -p bin/WhatsPulse.app/Contents/MacOS
+	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(WHATSPULSE_TARGET) -framework AppKit -framework WebKit -framework UserNotifications tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
+	cp tools/whatspulse/Info.plist bin/WhatsPulse.app/Contents/Info.plist
+	codesign --force --sign - bin/WhatsPulse.app
+
+build-whatspulse: bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
+
+test-whatspulse: build-whatspulse
+	plutil -lint bin/WhatsPulse.app/Contents/Info.plist
+	@test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/WhatsPulse.app/Contents/Info.plist)" = "true"
+	bin/WhatsPulse.app/Contents/MacOS/WhatsPulse --self-test
+	@/bin/bash -n tools/whatspulse/login-item.sh
+	@/bin/bash tools/whatspulse/login-item.sh self-test
+
+install-whatspulse: build-whatspulse
+	mkdir -p "$(HOME)/.local/opt"
+	@pkill -x WhatsPulse 2>/dev/null || true
+	rm -rf "$(HOME)/.local/opt/WhatsPulse.app"
+	ditto bin/WhatsPulse.app "$(HOME)/.local/opt/WhatsPulse.app"
+
+refresh-whatspulse:
+	$(MAKE) -B build-whatspulse
+	$(MAKE) install-whatspulse
+	open "$(HOME)/.local/opt/WhatsPulse.app"
+
+uninstall-whatspulse:
+	@/bin/bash tools/whatspulse/login-item.sh disable
+	@pkill -x WhatsPulse 2>/dev/null || true
+	rm -rf "$(HOME)/.local/opt/WhatsPulse.app"
+	@echo "WhatsPulse removed; WebKit session data retained. Revoke linked device in WhatsApp if needed."
+
+.PHONY: enable-whatspulse-login disable-whatspulse-login status-whatspulse-login
+enable-whatspulse-login: install-whatspulse
+	@/bin/bash tools/whatspulse/login-item.sh enable
+
+disable-whatspulse-login:
+	@/bin/bash tools/whatspulse/login-item.sh disable
+
+status-whatspulse-login:
+	@/bin/bash tools/whatspulse/login-item.sh status
