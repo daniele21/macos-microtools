@@ -5,6 +5,8 @@ on:
     paths:
       - 'tools/menumeter/**'
       - 'tools/shared/**'
+      - 'tools/thermalpulse/**'
+      - 'tools/powerpulse/**'
       - 'Makefile'
       - '.github/workflows/menumeter.yml'
   push:
@@ -12,6 +14,8 @@ on:
     paths:
       - 'tools/menumeter/**'
       - 'tools/shared/**'
+      - 'tools/thermalpulse/**'
+      - 'tools/powerpulse/**'
       - 'Makefile'
       - '.github/workflows/menumeter.yml'
 
@@ -30,3 +34,9 @@ jobs:
         run: make build-menumeter
       - name: Verify executable
         run: test -x bin/menumeter
+      - name: ThermalPulse native tests and build
+        run: make test-thermalpulse
+      - name: PowerPulse native tests and build
+        run: make test-powerpulse
+      - name: PulseHub catalog regression
+        run: make test-pulsehub

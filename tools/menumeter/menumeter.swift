@@ -2,163 +2,6 @@ import AppKit
 import Darwin
 import IOKit
 
-// ThermalPulse: read-only sampled hardware data. No AppKit access on the worker.
-struct ThermalFan {
-    let index: Int
-    let rpm: Double?
-    let maximum: Double?
-    var minimum: Double? = nil
-    var rangePercent: Double? {
-        guard let rpm = rpm, let minimum = minimum, let maximum = maximum,
-              maximum > minimum, rpm >= minimum, rpm <= maximum else { return nil }
-        return (rpm - minimum) / (maximum - minimum) * 100
-    }
-    var headroom: Double? {
-        guard let rpm = rpm, let maximum = maximum, rpm <= maximum else { return nil }
-        return maximum - rpm
-    }
-    var percent: Double? {
-        guard let rpm = rpm, let maximum = maximum, maximum > 0 else { return nil }
-        return rpm / maximum * 100
-    }
-}
-struct ThermalSnapshot {
-    var cpu: Double?
-    var gpu: Double?
-    var cpuCount = 0
-    var gpuCount = 0
-    var fanCount: Int?
-    var fans: [ThermalFan] = []
-    var message: String?
-    static func temperature(_ value: Double?) -> String {
-        value.map { String(format: "%.0f °C", $0) } ?? "—"
-    }
-    static func speed(_ value: Double?) -> String {
-        value.map { String(format: "%.0f RPM", $0) } ?? "—"
-    }
-    var cooling: String {
-        if fanCount == 0 { return "Senza ventole" }
-        let available = fans.filter { $0.rpm != nil }
-        if available.isEmpty { return "Ventole —" }
-        return available.map { Self.speed($0.rpm) }.joined(separator: " / ")
-    }
-}
-final class ThermalSampler {
-    // All mutable state belongs to one serial worker queue.
-    private var smc: SMC?
-    private var cpuKeys: [KeyInfo] = []
-    private var gpuKeys: [KeyInfo] = []
-    private var fanKeys: [String: KeyInfo] = [:]
-    private var count: Int?
-    private var lastDiscovery: TimeInterval = -.infinity
-    private var partial = false
-
-    static func group(_ key: String) -> Int? {
-        if key.hasPrefix("Tp") || key.hasPrefix("Te") { return 0 }
-        if key.hasPrefix("Tg") { return 1 }
-        return nil
-    }
-    static func validTemperature(_ n: Double?) -> Double? {
-        guard let n = n, n.isFinite, n > 0, n <= 125 else { return nil }
-        return n
-    }
-    static func validRPM(_ n: Double?) -> Double? {
-        guard let n = n, n.isFinite, n >= 0, n <= 30000 else { return nil }
-        return n
-    }
-    private func number(_ info: KeyInfo) -> Double? {
-        guard let smc = smc, let data = try? smc.raw(info) else { return nil }
-        return SMC.number(type: info.type, bytes: data)
-    }
-    private func discover() throws {
-        smc = SMC(transport: try AppleSMCTransport())
-        guard let smc = smc else { throw SMCError.unsupported }
-        cpuKeys = []; gpuKeys = []; fanKeys = [:]; count = nil; partial = false
-        #if arch(arm64)
-        if let total = try? smc.count() {
-            for i in 0..<total {
-                guard let key = try? smc.key(at: i) else { partial = true; continue }
-                guard let group = Self.group(key),
-                      let info = try? smc.info(key),
-                      (info.type == "flt " && info.size == 4) || (info.type == "sp78" && info.size == 2),
-                      Self.validTemperature(number(info)) != nil else { continue }
-                if group == 0 { cpuKeys.append(info) } else { gpuKeys.append(info) }
-            }
-        } else { partial = true }
-        #endif
-        if let info = try? smc.info("FNum"), let n = number(info), n >= 0, n <= 16, n.rounded() == n {
-            count = Int(n)
-            for i in 0..<Int(n) {
-                for suffix in ["Ac", "Mn", "Mx"] {
-                    let key = String(format: "F%X%@", i, suffix)
-                    if let meta = try? smc.info(key) { fanKeys[key] = meta }
-                }
-            }
-        }
-    }
-    func sample() -> ThermalSnapshot {
-        let now = ProcessInfo.processInfo.systemUptime
-        let needsDiscovery = smc == nil || (cpuKeys.isEmpty && gpuKeys.isEmpty && count == nil)
-        if needsDiscovery && now - lastDiscovery >= 60 {
-            lastDiscovery = now
-            do { try discover() }
-            catch { smc = nil; return ThermalSnapshot(message: "AppleSMC non disponibile") }
-        }
-        guard smc != nil else { return ThermalSnapshot(message: "AppleSMC non disponibile") }
-        let cpu = cpuKeys.compactMap { Self.validTemperature(number($0)) }
-        let gpu = gpuKeys.compactMap { Self.validTemperature(number($0)) }
-        let fans = (0..<(count ?? 0)).map { i -> ThermalFan in
-            let prefix = String(format: "F%X", i)
-            let rpm = fanKeys[prefix + "Ac"].flatMap { Self.validRPM(number($0)) }
-            let max = fanKeys[prefix + "Mx"].flatMap { Self.validRPM(number($0)) }
-            let min = fanKeys[prefix + "Mn"].flatMap { Self.validRPM(number($0)) }
-            return ThermalFan(index: i, rpm: rpm, maximum: max, minimum: min)
-        }
-        let hasData = !cpu.isEmpty || !gpu.isEmpty || count == 0 || fans.contains { $0.rpm != nil }
-        let result = ThermalSnapshot(cpu: cpu.max(), gpu: gpu.max(), cpuCount: cpu.count, gpuCount: gpu.count,
-                                     fanCount: count, fans: fans,
-                                     message: hasData ? (partial ? "Catalogo sensori parziale" : nil) : "Sensori non disponibili")
-        // Reconnect on complete loss, but rate-limit discovery attempts.
-        if !hasData && now - lastDiscovery >= 60 { smc = nil }
-        return result
-    }
-}
-
-// Timestamp-based chart, no interpolation across unavailable readings or long gaps.
-final class ThermalHistoryView: NSView {
-    var samples: [(TimeInterval, Double?)] = [] { didSet { needsDisplay = true } }
-    var end: TimeInterval = 0 { didSet { needsDisplay = true } }
-    var ceiling: Double = 125 { didSet { needsDisplay = true } }
-    var tint: NSColor = .systemOrange
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        let w = bounds.width, h = bounds.height
-        guard w > 4, h > 4, ceiling > 0 else { return }
-        let grid = NSBezierPath()
-        for fraction in [0.0, 0.5, 1.0] {
-            let y = 2 + CGFloat(fraction) * (h - 4)
-            grid.move(to: NSPoint(x: 0, y: y)); grid.line(to: NSPoint(x: w, y: y))
-        }
-        NSColor.quaternaryLabelColor.setStroke(); grid.lineWidth = 0.5; grid.stroke()
-        let path = NSBezierPath()
-        var previous: TimeInterval?
-        var points: [NSPoint] = []
-        for (time, value) in samples {
-            guard time >= end - 300, time <= end, let value = value, value.isFinite,
-                  value >= 0, value <= ceiling else { previous = nil; continue }
-            let point = NSPoint(x: CGFloat((time - end + 300) / 300) * (w - 4) + 2,
-                                y: CGFloat(value / ceiling) * (h - 4) + 2)
-            if let prev = previous, time - prev <= 30 { path.line(to: point) }
-            else { path.move(to: point) }
-            previous = time
-            points.append(point)
-        }
-        tint.setStroke(); path.lineWidth = 1.5; path.lineJoinStyle = .round; path.stroke()
-        tint.setFill()
-        for p in points { NSBezierPath(ovalIn: NSRect(x: p.x-1, y: p.y-1, width: 2, height: 2)).fill() }
-    }
-}
-
 // MARK: - Constants & Utilities
 
 private let gib = 1_073_741_824.0
@@ -188,6 +31,48 @@ private func formatRate(_ bytesPerSec: Double) -> String {
 }
 
 private enum MenuBarText {
+    static var mode: Int {
+        let value = UserDefaults.standard.object(forKey: "SystemPulse.statusMode") as? Int ?? 1
+        return (0...2).contains(value) ? value : 1
+    }
+    static func width(for mode: Int) -> CGFloat {
+        if mode == 2 { return fixedWidth }
+        let cases = [presentation(cpu: 100, gpu: 100, ram: 100, severity: 2, mode: mode),
+                     presentation(cpu: nil, gpu: nil, ram: nil, severity: 1, mode: mode),
+                     presentation(cpu: 50, gpu: 50, ram: 50, severity: 1, mode: mode),
+                     presentation(cpu: 0, gpu: 0, ram: 0, severity: 0, mode: mode)]
+        return ceil((cases.map { $0.size().width }.max() ?? 0) + 18)
+    }
+    static func presentation(cpu: Double?, gpu: Double?, ram: Double?, severity: Int, mode: Int) -> NSAttributedString {
+        if mode == 2 { return styled(cpu: cpu, gpu: gpu, ram: ram, severity: severity) }
+        let output = NSMutableAttributedString(string: "")
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let metrics: [(String, Double?, NSColor)] = [("cpu", cpu, .systemBlue), ("square.stack.3d.up", gpu, .systemPurple), ("memorychip", ram, .systemGreen)]
+        for (index, item) in metrics.enumerated() {
+            if index > 0 { output.append(NSAttributedString(string: " ", attributes: [.font: font])) }
+            let valid = item.1.map { $0.isFinite && $0 >= 0 } ?? false
+            let color: NSColor = valid ? item.2 : .secondaryLabelColor
+            if mode == 0 {
+                let bars = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+                let level = valid ? Int(min(7, max(0, (item.1! / 100 * 7).rounded()))) : 0
+                output.append(NSAttributedString(string: valid ? bars[level] : "—", attributes: [.font: font, .foregroundColor: color]))
+            } else {
+                if let image = NSImage(systemSymbolName: item.0, accessibilityDescription: item.0)?.withSymbolConfiguration(.init(pointSize: 10, weight: .medium)) {
+                    let attachment = NSTextAttachment()
+                    attachment.image = image
+                    attachment.bounds = NSRect(x: 0, y: -2, width: 12, height: 12)
+                    output.append(NSAttributedString(attachment: attachment))
+                } else {
+                    output.append(NSAttributedString(string: ["C", "G", "M"][index], attributes: [.font: font, .foregroundColor: color]))
+                }
+                output.append(NSAttributedString(string: percent(item.1), attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            }
+        }
+        output.append(NSAttributedString(string: severity == 2 ? " ■" : severity == 1 ? " ▲" : "  ",
+            attributes: [.font: font, .foregroundColor: severity == 2 ? NSColor.systemRed : NSColor.systemOrange]))
+        return output
+    }
+
     // Stable width even as values cross 9/10/100%, or a sensor is unavailable.
     static func percent(_ value: Double?) -> String {
         guard let value = value, value.isFinite, value >= 0 else { return "   —" }
@@ -1147,7 +1032,7 @@ final class OverviewMetricCard: NSView {
     private let nameLabel = NSTextField(labelWithString: "")
     private let valueLabel = NSTextField(labelWithString: "—")
     private let detailLabel = NSTextField(labelWithString: "")
-    private let bar = ProgressTrackView(height: 5)
+    private let trend = SparklineView()
     private let accent: NSColor
     var onSelect: (() -> Void)?
 
@@ -1181,17 +1066,17 @@ final class OverviewMetricCard: NSView {
         detailLabel.font = .systemFont(ofSize: 10.5)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         detailLabel.toolTip = "Apri i dettagli della risorsa"
 
-        bar.fillColor = color
-        bar.fraction = 0
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.heightAnchor.constraint(equalToConstant: 5).isActive = true
-
-        let stack = NSStackView(views: [heading, valueLabel, bar, detailLabel])
+        trend.strokeColor = color
+        trend.fillColor = color.withAlphaComponent(0.10)
+        trend.translatesAutoresizingMaskIntoConstraints = false
+        trend.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        let stack = NSStackView(views: [heading, valueLabel, trend, detailLabel])
         stack.orientation = .vertical
         stack.alignment = .width
-        stack.spacing = 8
+        stack.spacing = 5
         addSubview(stack)
         stack.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -1199,7 +1084,7 @@ final class OverviewMetricCard: NSView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -11),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 136)
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 110)
         ])
         addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(clicked)))
         toolTip = "Mostra dettagli \(name)"
@@ -1221,10 +1106,12 @@ final class OverviewMetricCard: NSView {
         let valid = value.map { $0.isFinite && $0 >= 0 } ?? false
         valueLabel.stringValue = valid ? String(format: "%.0f%%", min(100, value!)) : "—"
         valueLabel.textColor = valid ? (color ?? accent) : .secondaryLabelColor
-        bar.fillColor = color ?? accent
-        bar.fraction = valid ? min(1, max(0, fraction)) : 0
+        trend.strokeColor = color ?? accent
+        trend.fillColor = (color ?? accent).withAlphaComponent(0.10)
         detailLabel.stringValue = subtitle
     }
+
+    func updateTrend(_ values: [Double]) { trend.values = values }
 
     @objc private func clicked() { onSelect?() }
 }
@@ -1322,7 +1209,7 @@ final class OverviewProcessesView: NSStackView {
         let hint = NSTextField(labelWithString: "CPU: 100% = un core  ·  RAM: RSS stimata")
         hint.font = .systemFont(ofSize: 9.5)
         hint.textColor = .tertiaryLabelColor
-        addArrangedSubview(hint)
+        toolTip = hint.stringValue
 
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
@@ -1427,37 +1314,20 @@ final class DashboardViewController: NSViewController {
 
     // The overview is a different presentation of the same sampled data,
     // not another CPU/GPU/RAM collector.
-    let overviewCPU = OverviewMetricCard(name: "CPU", symbol: "cpu", color: .systemBlue)
-    let overviewGPU = OverviewMetricCard(name: "GPU", symbol: "square.stack.3d.up", color: .systemPurple)
-    let overviewRAM = OverviewMetricCard(name: "RAM", symbol: "memorychip", color: .systemGreen)
+    let overviewCPU = OverviewMetricCard(name: "CPU", symbol: "cpu", color: PulseUI.cpu)
+    let overviewGPU = OverviewMetricCard(name: "GPU", symbol: "square.stack.3d.up", color: PulseUI.gpu)
+    let overviewRAM = OverviewMetricCard(name: "RAM", symbol: "memorychip", color: PulseUI.memory)
     let overviewProcesses = OverviewProcessesView(frame: .zero)
     let overviewHealthLabel = NSTextField(labelWithString: "Rilevamento memoria…")
     let overviewSwapLabel = NSTextField(labelWithString: "Swap —")
     private let overviewScrollView = NSScrollView()
-    private let detailScrollView = NSScrollView()
-    private let modeSelector = NSSegmentedControl(
-        labels: ["Panoramica", "Dettagli"], trackingMode: .selectOne, target: nil, action: nil
-    )
+    private let detailScrollViews = (0..<4).map { _ in NSScrollView() }
+    private let backButton = NSButton(title: "‹ Panoramica", target: nil, action: nil)
+    private let pageTitle = NSTextField(labelWithString: "Monitoraggio live")
+    private(set) var selectedDetail: Int?
 
-    // ThermalPulse lives inside the existing two dashboard pages.
-    let thermalSummary = NSTextField(labelWithString: "CPU — · GPU — · Ventole —")
-    let thermalCPU = NSTextField(labelWithString: "CPU —")
-    let thermalGPU = NSTextField(labelWithString: "GPU —")
-    let thermalFans = NSTextField(wrappingLabelWithString: "Ventole —")
-    let thermalSource = NSTextField(wrappingLabelWithString: "Rilevamento sensori…")
-    let thermalSection = NSStackView()
-    private let thermalRange = MetricBarView(title: "Range ventola", valueText: "—", fraction: 0, color: .systemTeal)
-    private let thermalTrendCPU = NSTextField(labelWithString: "CPU —")
-    private let thermalTrendGPU = NSTextField(labelWithString: "GPU —")
-    private let thermalTrendFan = NSTextField(labelWithString: "RPM —")
-    private var thermalHistory: [(time: TimeInterval, sample: ThermalSnapshot)] = []
-    private let thermalCPUChart = ThermalHistoryView()
-    private let thermalGPUChart = ThermalHistoryView()
-    private let thermalFanChart = ThermalHistoryView()
     // Footer
-    let thermalLabel = NSTextField(labelWithString: "Stato termico: Nominale")
-    let copyDiagButton = NSButton(title: "Copia diagnostica", target: nil, action: nil)
-    let showProcessesButton = NSButton(title: "Processi ↓", target: nil, action: nil)
+    let thermalLabel = NSTextField(labelWithString: "")
 
     var onQuit: (() -> Void)?
     var onToggleCores: (() -> Void)?
@@ -1467,11 +1337,11 @@ final class DashboardViewController: NSViewController {
         let root = NSView()
         root.wantsLayer = true
         root.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        root.layer?.cornerRadius = 12
+        root.layer?.cornerRadius = PulseUI.cornerRadius
 
-        let headingTitle = NSTextField(labelWithString: "MenuMeter")
+        let headingTitle = NSTextField(labelWithString: "SystemPulse")
         headingTitle.font = .systemFont(ofSize: 15, weight: .semibold)
-        let headingSubtitle = NSTextField(labelWithString: "Sistema · monitoraggio live")
+        let headingSubtitle = pageTitle
         headingSubtitle.font = .systemFont(ofSize: 10)
         headingSubtitle.textColor = .secondaryLabelColor
         let headingText = NSStackView(views: [headingTitle, headingSubtitle])
@@ -1479,15 +1349,18 @@ final class DashboardViewController: NSViewController {
         headingText.spacing = 1
         headingText.alignment = .leading
 
-        modeSelector.selectedSegment = 0
-        modeSelector.controlSize = .regular
-        modeSelector.target = self
-        modeSelector.action = #selector(modeChanged)
-        let toolbar = NSStackView(views: [headingText, modeSelector])
+        backButton.bezelStyle = .recessed
+        backButton.target = self
+        backButton.action = #selector(backClicked)
+        backButton.isHidden = true
+        let settings = NSButton(title: "⋯", target: self, action: #selector(settingsClicked(_:)))
+        settings.bezelStyle = .recessed
+        settings.toolTip = "Preferenze e diagnostica"
+        let toolbar = NSStackView(views: [backButton, headingText, settings])
         toolbar.orientation = .horizontal
         toolbar.distribution = .fill
         toolbar.alignment = .centerY
-        toolbar.spacing = 12
+        toolbar.spacing = 8
 
         // Three equally prominent resource cards are visible immediately.
         let cards = NSStackView(views: [overviewCPU, overviewGPU, overviewRAM])
@@ -1503,34 +1376,23 @@ final class DashboardViewController: NSViewController {
         overviewSwapLabel.textColor = .secondaryLabelColor
         overviewSwapLabel.alignment = .right
         overviewSwapLabel.setContentHuggingPriority(.required, for: .horizontal)
+        overviewHealthLabel.lineBreakMode = .byTruncatingTail
         let healthRow = NSStackView(views: [overviewHealthLabel, overviewSwapLabel])
         healthRow.orientation = .horizontal
         healthRow.distribution = .fill
         healthRow.spacing = 12
         healthRow.edgeInsets = NSEdgeInsets(top: 6, left: 2, bottom: 6, right: 2)
 
-        let thermalButton = NSButton(title: "Termico ›", target: self, action: #selector(showThermalClicked))
-        thermalButton.bezelStyle = .recessed
-        thermalButton.font = .systemFont(ofSize: 11, weight: .medium)
-        thermalButton.setContentHuggingPriority(.required, for: .horizontal)
-        thermalSummary.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        thermalSummary.lineBreakMode = .byTruncatingTail
-        thermalSummary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let thermalRow = NSStackView(views: [thermalSummary, thermalButton])
-        thermalRow.orientation = .horizontal
-        thermalRow.alignment = .centerY
-        thermalRow.distribution = .fill
-        thermalRow.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 2)
-
+        thermalLabel.font = .systemFont(ofSize: 11, weight: .medium)
         let overviewSeparator = NSBox()
         overviewSeparator.boxType = .separator
-        let overviewContent = NSStackView(views: [cards, healthRow, thermalRow, overviewSeparator, overviewProcesses])
+        let overviewContent = NSStackView(views: [cards, healthRow, thermalLabel, overviewSeparator, overviewProcesses])
         overviewContent.orientation = .vertical
         overviewContent.alignment = .width
         overviewContent.spacing = 12
         // A vertical NSStackView's alignment alone does not guarantee that
         // horizontal groups fill its width. Anchor every full-width section.
-        for section in [cards, healthRow, thermalRow, overviewProcesses] {
+        for section in [cards, healthRow, overviewProcesses] {
             section.leadingAnchor.constraint(equalTo: overviewContent.leadingAnchor).isActive = true
             section.trailingAnchor.constraint(equalTo: overviewContent.trailingAnchor).isActive = true
         }
@@ -1540,50 +1402,28 @@ final class DashboardViewController: NSViewController {
         overviewGPU.widthAnchor.constraint(equalTo: overviewRAM.widthAnchor).isActive = true
 
         configureScrollView(overviewScrollView, content: overviewContent)
-        // Advanced view preserves all existing diagnostics and full-width table.
-        let cpuColumn = buildCPUColumn()
-        let ramColumn = buildRAMColumn()
-        let columns = NSStackView(views: [cpuColumn, ramColumn])
-        columns.orientation = .horizontal
-        columns.alignment = .top
-        columns.distribution = .fillEqually
-        columns.spacing = 20
-        let detailSeparator = NSBox()
-        detailSeparator.boxType = .separator
-        buildThermalSection()
-        let thermalSeparator = NSBox()
-        thermalSeparator.boxType = .separator
-        let detailsContent = NSStackView(views: [columns, detailSeparator, thermalSection, thermalSeparator, topProcesses])
-        detailsContent.orientation = .vertical
-        detailsContent.alignment = .width
-        detailsContent.spacing = 12
-        // Match the advanced columns and process table to the same content
-        // edges; their metrics retain their internal alignment.
-        for section in [columns, thermalSection, topProcesses] {
-            section.leadingAnchor.constraint(equalTo: detailsContent.leadingAnchor).isActive = true
-            section.trailingAnchor.constraint(equalTo: detailsContent.trailingAnchor).isActive = true
+        thermalLabel.isHidden = true
+        let detailPages = [buildCPUColumn(), buildGPUColumn(), buildRAMColumn(), topProcesses]
+        for (index, page) in detailPages.enumerated() {
+            configureScrollView(detailScrollViews[index], content: page)
+            detailScrollViews[index].isHidden = true
         }
-        cpuColumn.widthAnchor.constraint(equalTo: ramColumn.widthAnchor).isActive = true
-        configureScrollView(detailScrollView, content: detailsContent)
-        detailScrollView.isHidden = true
-
-        overviewCPU.onSelect = { [weak self] in self?.showDetail(at: self?.cpuTitleLabel) }
-        overviewGPU.onSelect = { [weak self] in self?.showDetail(at: self?.gpuTitleLabel) }
-        overviewRAM.onSelect = { [weak self] in self?.showDetail(at: self?.ramTitleLabel) }
-        overviewProcesses.onShowAll = { [weak self] in self?.showDetail(at: self?.topProcesses) }
+        overviewCPU.onSelect = { [weak self] in self?.showDetail(0) }
+        overviewGPU.onSelect = { [weak self] in self?.showDetail(1) }
+        overviewRAM.onSelect = { [weak self] in self?.showDetail(2) }
+        overviewProcesses.onShowAll = { [weak self] in self?.showDetail(3) }
 
         let separator = NSBox()
         separator.boxType = .separator
         let footerStack = buildFooter()
-        showProcessesButton.isHidden = true
 
-        for child in [toolbar, overviewScrollView, detailScrollView, separator, footerStack] {
+        for child in ([toolbar, overviewScrollView] as [NSView]) + detailScrollViews.map({ $0 as NSView }) + [separator, footerStack] {
             root.addSubview(child)
             child.translatesAutoresizingMaskIntoConstraints = false
         }
 
         NSLayoutConstraint.activate([
-            root.widthAnchor.constraint(equalToConstant: 610),
+            root.widthAnchor.constraint(equalToConstant: PulseUI.popoverWidth),
 
             toolbar.topAnchor.constraint(equalTo: root.topAnchor, constant: 13),
             toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
@@ -1592,12 +1432,7 @@ final class DashboardViewController: NSViewController {
             overviewScrollView.topAnchor.constraint(equalTo: toolbar.bottomAnchor, constant: 10),
             overviewScrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
             overviewScrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
-            overviewScrollView.heightAnchor.constraint(equalToConstant: 390),
-
-            detailScrollView.topAnchor.constraint(equalTo: overviewScrollView.topAnchor),
-            detailScrollView.leadingAnchor.constraint(equalTo: overviewScrollView.leadingAnchor),
-            detailScrollView.trailingAnchor.constraint(equalTo: overviewScrollView.trailingAnchor),
-            detailScrollView.bottomAnchor.constraint(equalTo: overviewScrollView.bottomAnchor),
+            overviewScrollView.heightAnchor.constraint(equalToConstant: 360),
 
             separator.topAnchor.constraint(equalTo: overviewScrollView.bottomAnchor, constant: 9),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
@@ -1609,6 +1444,14 @@ final class DashboardViewController: NSViewController {
             footerStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12)
         ])
 
+        for scroll in detailScrollViews {
+            NSLayoutConstraint.activate([
+                scroll.topAnchor.constraint(equalTo: overviewScrollView.topAnchor),
+                scroll.leadingAnchor.constraint(equalTo: overviewScrollView.leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: overviewScrollView.trailingAnchor),
+                scroll.bottomAnchor.constraint(equalTo: overviewScrollView.bottomAnchor)
+            ])
+        }
         self.view = root
     }
 
@@ -1635,120 +1478,59 @@ final class DashboardViewController: NSViewController {
         document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor).isActive = true
     }
 
+    @objc private func backClicked() { showOverview() }
+
     func showOverview() {
-        modeSelector.selectedSegment = 0
-        showMode(0)
+        selectedDetail = nil
+        pageTitle.stringValue = "Monitoraggio live"
+        overviewScrollView.isHidden = false
+        for scroll in detailScrollViews { scroll.isHidden = true }
+        backButton.isHidden = true
     }
 
-    private func showDetail(at anchor: NSView?) {
-        modeSelector.selectedSegment = 1
-        showMode(1)
-        // Scroll only after Auto Layout has made the advanced document visible.
-        DispatchQueue.main.async { [weak self, weak anchor] in
-            guard let self = self else { return }
-            self.detailScrollView.layoutSubtreeIfNeeded()
-            if let target = anchor {
-                _ = target.scrollToVisible(target.bounds)
-            }
-        }
-    }
-
-    @objc private func modeChanged() { showMode(modeSelector.selectedSegment) }
-
-    private func showMode(_ mode: Int) {
-        let showDetails = mode == 1
-        overviewScrollView.isHidden = showDetails
-        detailScrollView.isHidden = !showDetails
-        showProcessesButton.isHidden = !showDetails
-    }
-
-    @objc private func showThermalClicked() { showDetail(at: thermalSection) }
-
-    private func buildThermalSection() {
-        let title = NSTextField(labelWithString: "ThermalPulse · Temperature e ventole")
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
-        for label in [thermalCPU, thermalGPU] {
-            label.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
-            label.textColor = .labelColor
-        }
-        thermalFans.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        thermalSource.font = .systemFont(ofSize: 10)
-        thermalSource.textColor = .secondaryLabelColor
-        let row = NSStackView(views: [thermalCPU, thermalGPU])
-        row.orientation = .horizontal
-        row.distribution = .fillEqually
-        thermalSection.orientation = .vertical
-        thermalSection.alignment = .width
-        thermalSection.spacing = 6
-        let historyTitle = NSTextField(labelWithString: "ULTIMI 5 MIN · MIN / MEDIA / MAX CAMPIONI")
-        historyTitle.font = .systemFont(ofSize: 10, weight: .semibold)
-        historyTitle.textColor = .secondaryLabelColor
-        for label in [thermalTrendCPU, thermalTrendGPU, thermalTrendFan] {
-            label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            label.textColor = .secondaryLabelColor
-        }
-        thermalCPUChart.tint = .systemOrange
-        thermalGPUChart.tint = .systemPurple
-        thermalFanChart.tint = .systemTeal
-        for chart in [thermalCPUChart, thermalGPUChart, thermalFanChart] {
-            chart.translatesAutoresizingMaskIntoConstraints = false
-            chart.heightAnchor.constraint(equalToConstant: 38).isActive = true
-        }
-        for child in [title, row, thermalFans, thermalRange, historyTitle, thermalTrendCPU, thermalCPUChart,
-                      thermalTrendGPU, thermalGPUChart, thermalTrendFan, thermalFanChart, thermalSource] {
-            thermalSection.addArrangedSubview(child)
+    func showDetail(_ index: Int) {
+        guard detailScrollViews.indices.contains(index) else { return }
+        selectedDetail = index
+        pageTitle.stringValue = ["CPU", "GPU", "Memoria", "Processi"][index]
+        for (i, scroll) in detailScrollViews.enumerated() { scroll.isHidden = i != index }
+        overviewScrollView.isHidden = true
+        backButton.isHidden = false
+        let scroll = detailScrollViews[index]
+        scroll.layoutSubtreeIfNeeded()
+        if let document = scroll.documentView {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? 0 : max(0, document.bounds.height - scroll.contentView.bounds.height)))
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
     }
 
-    func updateThermal(_ sample: ThermalSnapshot, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-        thermalHistory.append((now, sample))
-        thermalHistory.removeAll { $0.time < now - 300 }
-        func stats(_ label: String, _ values: [Double], unit: String) -> String {
-            guard let low = values.min(), let high = values.max() else { return "\(label) —" }
-            let avg = values.reduce(0, +) / Double(values.count)
-            return "\(label)  \(String(format: "%.0f / %.0f / %.0f", low, avg, high)) \(unit)"
+    @objc private func settingsClicked(_ sender: NSButton) {
+        let menu = NSMenu()
+        for (index, label) in ["Minimal", "Compact", "Detailed"].enumerated() {
+            let item = NSMenuItem(title: "Menu bar · " + label, action: #selector(statusModeClicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+            item.state = MenuBarText.mode == index ? .on : .off
+            menu.addItem(item)
         }
-        thermalTrendCPU.stringValue = stats("CPU", thermalHistory.compactMap { $0.sample.cpu }, unit: "°C")
-        thermalTrendGPU.stringValue = stats("GPU", thermalHistory.compactMap { $0.sample.gpu }, unit: "°C")
-        thermalTrendFan.stringValue = stats("RPM max", thermalHistory.compactMap { $0.sample.fans.compactMap { $0.rpm }.max() }, unit: "RPM")
-        thermalCPUChart.samples = thermalHistory.map { ($0.time, $0.sample.cpu) }
-        thermalGPUChart.samples = thermalHistory.map { ($0.time, $0.sample.gpu) }
-        thermalFanChart.samples = thermalHistory.map { ($0.time, $0.sample.fans.compactMap { $0.rpm }.max()) }
-        thermalFanChart.ceiling = max(1, thermalHistory.compactMap { $0.sample.fans.compactMap { $0.maximum }.max() }.max() ?? 0,
-                                     thermalHistory.compactMap { $0.sample.fans.compactMap { $0.rpm }.max() }.max() ?? 0)
-        for chart in [thermalCPUChart, thermalGPUChart, thermalFanChart] { chart.end = now }
-        thermalCPUChart.toolTip = "0–125 °C · ultimi 5 minuti"
-        thermalGPUChart.toolTip = "0–125 °C · ultimi 5 minuti"
-        thermalFanChart.toolTip = "0–\(Int(thermalFanChart.ceiling)) RPM · ultimi 5 minuti"
-        // Compact range bar for first fan; all fans retain textual details.
-        if let fan = sample.fans.first, let range = fan.rangePercent {
-            thermalRange.update(title: "Range ventola 1", valueText: String(format: "%.0f%%", range), fraction: range / 100)
-            thermalRange.isHidden = false
-        } else {
-            thermalRange.update(title: "Range ventola 1", valueText: "—", fraction: 0)
-            thermalRange.isHidden = true
+        menu.addItem(.separator())
+        let login = NSMenuItem(title: "Avvia al login", action: #selector(toggleLogin), keyEquivalent: "")
+        login.target = self
+        login.state = LaunchAgentManager.isInstalled ? .on : .off
+        menu.addItem(login)
+        for (label, action) in [("Copia diagnostica", #selector(copyDiagClicked)), ("Esci da SystemPulse", #selector(quitClicked))] {
+            let item = NSMenuItem(title: label, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
         }
-        let cpu = ThermalSnapshot.temperature(sample.cpu)
-        let gpu = ThermalSnapshot.temperature(sample.gpu)
-        thermalSummary.stringValue = "CPU \(cpu) · GPU \(gpu) · \(sample.cooling)"
-        thermalCPU.stringValue = "CPU \(cpu)"
-        thermalGPU.stringValue = "GPU \(gpu)"
-        if sample.fans.isEmpty {
-            thermalFans.stringValue = sample.cooling
-        } else {
-            thermalFans.stringValue = sample.fans.map { fan in
-                let speed = ThermalSnapshot.speed(fan.rpm)
-                let max = ThermalSnapshot.speed(fan.maximum)
-                let pct = fan.percent.map { String(format: "%.0f%%", $0) } ?? "—"
-                let min = ThermalSnapshot.speed(fan.minimum)
-                let range = fan.rangePercent.map { String(format: "%.0f%%", $0) } ?? "—"
-                let margin = ThermalSnapshot.speed(fan.headroom)
-                return "Ventola \(fan.index + 1): \(speed) · \(pct) del max \(max)\nMin \(min) · Range \(range) · Margine \(margin)"
-            }.joined(separator: "\n")
-        }
-        let source = "AppleSMC · massimo dei sensori rilevati (CPU \(sample.cpuCount), GPU \(sample.gpuCount)) · sola lettura"
-        thermalSource.stringValue = [sample.message, source].compactMap { $0 }.joined(separator: "\n")
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
     }
+
+    var onStatusModeChange: (() -> Void)?
+    @objc private func statusModeClicked(_ item: NSMenuItem) {
+        UserDefaults.standard.set(item.tag, forKey: "SystemPulse.statusMode")
+        onStatusModeChange?()
+    }
+    @objc private func toggleLogin() { LaunchAgentManager.setEnabled(!LaunchAgentManager.isInstalled) }
 
     private func buildCPUColumn() -> NSStackView {
         let column = NSStackView()
@@ -1801,7 +1583,14 @@ final class DashboardViewController: NSViewController {
         coresStack.leadingAnchor.constraint(equalTo: column.leadingAnchor).isActive = true
         coresStack.trailingAnchor.constraint(equalTo: column.trailingAnchor).isActive = true
 
-        // GPU section: compact history + optional driver-level details.
+        return column
+    }
+
+    private func buildGPUColumn() -> NSStackView {
+        let column = NSStackView()
+        column.orientation = .vertical
+        column.spacing = 8
+        column.alignment = .leading
         let gpuHeader = NSStackView(views: [gpuTitleLabel, gpuValueLabel])
         gpuHeader.orientation = .horizontal
         gpuHeader.distribution = .fill
@@ -1973,54 +1762,12 @@ final class DashboardViewController: NSViewController {
     }
 
     private func buildFooter() -> NSStackView {
-        // Line 1: Thermal State + Copy Diagnostics
-        thermalLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        thermalLabel.textColor = .secondaryLabelColor
-        thermalLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        copyDiagButton.title = "Copia diagnostica"
-        copyDiagButton.bezelStyle = .recessed
-        copyDiagButton.font = .systemFont(ofSize: 11)
-        copyDiagButton.target = self
-        copyDiagButton.action = #selector(copyDiagClicked)
-
-        showProcessesButton.bezelStyle = .recessed
-        showProcessesButton.font = .systemFont(ofSize: 11)
-        showProcessesButton.target = self
-        showProcessesButton.action = #selector(showProcessesClicked)
-
-        let line1 = NSStackView(views: [thermalLabel, showProcessesButton, copyDiagButton])
-        line1.orientation = .horizontal
-        line1.distribution = .fill
-
-        // Line 2: Version, Auto-start, Quit
-        let appTitle = NSTextField(labelWithString: "MenuMeter v5.0")
-        appTitle.font = .systemFont(ofSize: 11, weight: .medium)
-        appTitle.textColor = .tertiaryLabelColor
-        appTitle.isBezeled = false
-        appTitle.drawsBackground = false
-        appTitle.isEditable = false
-        appTitle.isSelectable = false
-        appTitle.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        let loginCheckbox = NSButton(checkboxWithTitle: "Avvia al login", target: self, action: #selector(loginCheckboxChanged(_:)))
-        loginCheckbox.font = .systemFont(ofSize: 11)
-        loginCheckbox.state = LaunchAgentManager.isInstalled ? .on : .off
-
-        let quitButton = NSButton(title: "Esci", target: self, action: #selector(quitClicked))
-        quitButton.bezelStyle = .rounded
-        quitButton.font = .systemFont(ofSize: 11)
-
-        let line2 = NSStackView(views: [appTitle, loginCheckbox, quitButton])
-        line2.orientation = .horizontal
-        line2.spacing = 10
-        line2.distribution = .fill
-
-        let footerStack = NSStackView(views: [line1, line2])
-        footerStack.orientation = .vertical
-        footerStack.spacing = 6
-        footerStack.alignment = .width
-        return footerStack
+        let label = NSTextField(labelWithString: "Aggiornamento ogni 2 s")
+        label.font = .systemFont(ofSize: 10)
+        label.textColor = .secondaryLabelColor
+        let row = NSStackView(views: [label])
+        row.orientation = .horizontal
+        return row
     }
 
     @objc private func coresToggleClicked() {
@@ -2031,20 +1778,8 @@ final class DashboardViewController: NSViewController {
         onToggleCores?()
     }
 
-    @objc private func loginCheckboxChanged(_ sender: NSButton) {
-        LaunchAgentManager.setEnabled(sender.state == .on)
-    }
-
-    @objc private func showProcessesClicked() {
-        showDetail(at: topProcesses)
-    }
-
     @objc private func copyDiagClicked() {
         onCopyDiagnostics?()
-        copyDiagButton.title = "✓ Copiato!"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.copyDiagButton.title = "Copia diagnostica"
-        }
     }
 
     @objc private func quitClicked() {
@@ -2058,6 +1793,7 @@ final class DashboardViewController: NSViewController {
         cpuSparklineView.strokeColor = smoothedColor
         cpuSparklineView.fillColor = smoothedColor.withAlphaComponent(0.18)
         cpuSparklineView.values = history
+        overviewCPU.updateTrend(history)
 
         if coreBarViews.count != cores.count {
             while coresStack.arrangedSubviews.count > 0 {
@@ -2095,11 +1831,12 @@ final class DashboardViewController: NSViewController {
     func updateGPU(devices: [GPUDeviceSample], history: [Double]) {
         let peak = devices.compactMap { $0.utilization }.max()
         let coreCount = devices.compactMap { $0.coreCount }.reduce(0, +)
-        let gpuSubtitle = coreCount > 0 ? "\(coreCount) core GPU" : "GPU integrata"
+        let gpuSubtitle = peak == nil ? "Non disponibile" : (coreCount > 0 ? "\(coreCount) core GPU" : "GPU integrata")
         overviewGPU.update(value: peak, subtitle: gpuSubtitle, fraction: (peak ?? 0) / 100)
         gpuValueLabel.stringValue = peak.map { String(format: "%.0f%%", $0) } ?? "—"
         gpuValueLabel.textColor = peak == nil ? .secondaryLabelColor : .systemPurple
         gpuSparklineView.values = peak == nil ? [] : history
+        overviewGPU.updateTrend(peak == nil ? [] : history)
 
         guard let device = devices.first else {
             gpuInfoLabel.stringValue = "Statistiche GPU non disponibili"
@@ -2205,6 +1942,7 @@ final class DashboardViewController: NSViewController {
         ramValueLabel.stringValue = String(format: "%.1f / %.1f GiB (%.0f%%)", usedGiB, totalGiB, usedPct)
 
         ramSparklineView.values = history
+        overviewRAM.updateTrend(history)
 
         // Memory Pressure (Esplicita gestione null/errore)
         if let pressure = pressure {
@@ -2271,6 +2009,7 @@ final class DashboardViewController: NSViewController {
         let thermal = thermalStatus()
         thermalLabel.stringValue = "Stato termico: \(thermal.text)"
         thermalLabel.textColor = thermal.color
+        thermalLabel.isHidden = ProcessInfo.processInfo.thermalState == .nominal
     }
 
     func updateTopProcesses(samples: [ProcessSample], error: String?) {
@@ -2282,15 +2021,9 @@ final class DashboardViewController: NSViewController {
 // MARK: - MenuMeter Engine
 
 final class MenuMeter: NSObject, NSPopoverDelegate {
-    private let status = NSStatusBar.system.statusItem(withLength: MenuBarText.fixedWidth)
+    private let status = NSStatusBar.system.statusItem(withLength: MenuBarText.width(for: MenuBarText.mode))
     private let popover = NSPopover()
     private let dashboard = DashboardViewController()
-
-    private let thermalQueue = DispatchQueue(label: "menumeter.thermal", qos: .utility)
-    private let thermalSampler = ThermalSampler()
-    private var thermalInFlight = false
-    private var lastThermalFetch: TimeInterval = -.infinity
-    private var latestThermal: ThermalSnapshot?
 
     private var lastTicks: [UInt32]?
     private var cpuHistory: [Double] = []
@@ -2321,7 +2054,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         super.init()
 
         if let button = status.button {
-            button.attributedTitle = MenuBarText.styled(cpu: nil, gpu: nil, ram: nil, severity: 0)
+            button.attributedTitle = MenuBarText.presentation(cpu: nil, gpu: nil, ram: nil, severity: 0, mode: MenuBarText.mode)
             button.target = self
             button.action = #selector(togglePopover)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -2332,6 +2065,11 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         popover.animates = true
         popover.delegate = self
 
+        dashboard.onStatusModeChange = { [weak self] in
+            guard let self = self else { return }
+            self.status.length = MenuBarText.width(for: MenuBarText.mode)
+            self.update()
+        }
         dashboard.onQuit = { [weak self] in
             self?.quitApp()
         }
@@ -2381,25 +2119,6 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         // Previously the snapshot was delayed until the next 2s timer tick.
         // Start fetching immediately after the popover becomes visible.
         fetchTopProcesses()
-        fetchThermal(force: true)
-    }
-
-    private func fetchThermal(force: Bool = false) {
-        let now = ProcessInfo.processInfo.systemUptime
-        let interval: TimeInterval = popover.isShown ? 5 : 15
-        guard !thermalInFlight, force || now - lastThermalFetch >= interval else { return }
-        thermalInFlight = true
-        lastThermalFetch = now
-        thermalQueue.async { [weak self] in
-            guard let self = self else { return }
-            let snapshot = self.thermalSampler.sample()
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                self.thermalInFlight = false
-                self.latestThermal = snapshot
-                self.dashboard.updateThermal(snapshot)
-            }
-        }
     }
 
     // Mach CPU Load
@@ -2572,14 +2291,6 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
 
         let thermal = thermalStatus()
         lines.append("Stato termico: \(thermal.text)")
-        if let sample = latestThermal {
-            lines.append("ThermalPulse CPU: \(ThermalSnapshot.temperature(sample.cpu)) (\(sample.cpuCount) sensori) · GPU: \(ThermalSnapshot.temperature(sample.gpu)) (\(sample.gpuCount) sensori)")
-            for fan in sample.fans {
-                lines.append("Ventola \(fan.index + 1): \(ThermalSnapshot.speed(fan.rpm)) · min \(ThermalSnapshot.speed(fan.minimum)) · max \(ThermalSnapshot.speed(fan.maximum))")
-            }
-            if let message = sample.message { lines.append(message) }
-        }
-
         if let ram = latestRAMStats {
             let usedGiB = ram.used / gib
             let totalGiB = ram.total / gib
@@ -2618,7 +2329,6 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
     }
 
     @objc private func update() {
-        fetchThermal()
         let cpu = cpuSnapshot()
         let ramData = ramSnapshot()
         let gpuDevices = GPUReader.snapshot()
@@ -2721,10 +2431,11 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         }
 
         let severity = latestHealth?.severity ?? 0
-        status.button?.attributedTitle = MenuBarText.styled(cpu: latestCPUData?.total,
+        status.button?.attributedTitle = MenuBarText.presentation(cpu: latestCPUData?.total,
             gpu: gpuDevices.compactMap { $0.utilization }.max(),
             ram: latestRAMStats.map { $0.total > 0 ? 100 * $0.used / $0.total : 0 },
-            severity: severity)
+            severity: severity, mode: MenuBarText.mode)
+        status.button?.setAccessibilityLabel(MenuBarText.make(cpu: latestCPUData?.total, gpu: gpuDevices.compactMap { $0.utilization }.max(), ram: latestRAMStats.map { $0.total > 0 ? 100 * $0.used / $0.total : 0 }, severity: severity))
 
         if popover.isShown {
             fetchTopProcesses()
@@ -2737,20 +2448,6 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
 }
 
 #if MENUMETER_TEST
-assert(ThermalSampler.group("Tp01") == 0 && ThermalSampler.group("Te05") == 0)
-assert(ThermalSampler.group("Tg0G") == 1 && ThermalSampler.group("TH0A") == nil)
-assert(ThermalSampler.validTemperature(0) == nil && ThermalSampler.validTemperature(64) == 64)
-assert(ThermalSampler.validTemperature(.infinity) == nil && ThermalSampler.validRPM(0) == 0)
-assert(ThermalFan(index: 0, rpm: 1200, maximum: 4800).percent == 25)
-assert(ThermalFan(index: 0, rpm: 1000, maximum: 4900, minimum: 1000).rangePercent == 0)
-assert(ThermalFan(index: 0, rpm: 1000, maximum: 4900, minimum: 1000).headroom == 3900)
-assert(ThermalFan(index: 0, rpm: 4900, maximum: 4900, minimum: 1000).rangePercent == 100)
-assert(ThermalFan(index: 0, rpm: 0, maximum: 4900, minimum: 1000).rangePercent == nil)
-assert(ThermalFan(index: 0, rpm: 1000, maximum: 1000, minimum: 1000).rangePercent == nil)
-assert(ThermalFan(index: 0, rpm: nil, maximum: 4800).percent == nil)
-assert(ThermalFan(index: 0, rpm: 100, maximum: 0).percent == nil)
-assert(ThermalSnapshot(fanCount: 0).cooling == "Senza ventole")
-assert(ThermalSnapshot().cooling == "Ventole —")
  // Pure-logic smoke tests: no GUI, no permission prompts, no synthetic swap usage.
 let statusCases = [
     MenuBarText.make(cpu: 8, gpu: 0, ram: 69, severity: 0),
@@ -2773,6 +2470,11 @@ let statusStyleCases = [
 assert(statusStyleCases.allSatisfy { $0.size().width <= MenuBarText.fixedWidth - 16 },
        "colored labels must fit the reserved status-item width, including insets")
 assert(MenuBarText.fixedWidth >= 234)
+assert(MenuBarText.width(for: 0) < MenuBarText.width(for: 1))
+assert(MenuBarText.width(for: 1) < MenuBarText.width(for: 2))
+for mode in 0...2 {
+    assert(MenuBarText.presentation(cpu: 100, gpu: 100, ram: 100, severity: 2, mode: mode).size().width <= MenuBarText.width(for: mode))
+}
 print("MenuMeter status width: \(MenuBarText.fixedWidth)pt · case text widths: \(statusStyleCases.map { Int(ceil($0.size().width)) })pt")
 assert(statusStyleCases.allSatisfy { $0.string.contains("CPU") && $0.string.contains("GPU") && $0.string.contains("RAM") })
 assert(Set(statusStyleCases.map { $0.string.count }).count == 1)
@@ -2872,11 +2574,8 @@ assert(recovered.severity == 0)
 _ = NSApplication.shared
 let layoutProbe = DashboardViewController()
 let layoutRoot = layoutProbe.view
-layoutProbe.updateThermal(ThermalSnapshot(cpu: 64, gpu: 71, cpuCount: 2, gpuCount: 1, fanCount: 1, fans: [ThermalFan(index: 0, rpm: 1200, maximum: 4800)]))
-assert(layoutProbe.thermalSummary.stringValue.contains("64 °C"))
-assert(layoutProbe.thermalFans.stringValue.contains("25%"))
-assert(layoutRoot.fittingSize.width >= 540)
 layoutProbe.updateTopProcesses(samples: mockProcesses, error: nil)
+assert(layoutRoot.fittingSize.width >= 400 && layoutRoot.fittingSize.width <= 440)
 assert(layoutProbe.topProcesses.arrangedSubviews.count >= 4)
 assert(layoutProbe.overviewProcesses.arrangedSubviews.count >= 4)
 layoutProbe.showOverview()
@@ -2888,12 +2587,12 @@ assert(layoutProbe.overviewGPU.subviews.count > 0)
 assert(layoutProbe.overviewRAM.subviews.count > 0)
 // Geometry regression from real screenshot: previously the cards occupied only
 // the right half of a 610pt popup despite the scroll view being full width.
-let layoutWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 610, height: 540),
+let layoutWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: PulseUI.popoverWidth, height: 450),
                             styleMask: [.titled], backing: .buffered, defer: false)
 layoutWindow.contentView = layoutRoot
 layoutRoot.layoutSubtreeIfNeeded()
 let scrollViews = layoutRoot.subviews.compactMap { $0 as? NSScrollView }
-assert(scrollViews.count == 2)
+assert(scrollViews.count == 5)
 for scroll in scrollViews {
     scroll.layoutSubtreeIfNeeded()
     scroll.contentView.layoutSubtreeIfNeeded()
@@ -2901,32 +2600,29 @@ for scroll in scrollViews {
 }
 guard let overviewDocument = scrollViews[0].documentView,
       let overviewStack = overviewDocument.subviews.first as? NSStackView,
-      let cardsStrip = overviewStack.arrangedSubviews.first as? NSStackView,
-      let detailDocument = scrollViews[1].documentView,
-      let detailStack = detailDocument.subviews.first as? NSStackView,
-      let detailColumns = detailStack.arrangedSubviews.first as? NSStackView else {
+      let cardsStrip = overviewStack.arrangedSubviews.first as? NSStackView else {
     fatalError("missing expected overview/detail hierarchy")
 }
-assert(cardsStrip.frame.width > 510, "metric cards must fill 610pt popup, not collapse right")
+assert(cardsStrip.frame.width > 330, "metric cards must fill compact popup")
 assert(abs(cardsStrip.frame.minX - overviewStack.bounds.minX) < 2)
 assert(abs(cardsStrip.frame.maxX - overviewStack.bounds.maxX) < 2)
 let cardWidths = cardsStrip.arrangedSubviews.map { $0.frame.width }
-assert(cardWidths.count == 3 && cardWidths.allSatisfy { $0 > 155 })
+assert(cardWidths.count == 3 && cardWidths.allSatisfy { $0 > 100 })
 assert((cardWidths.max() ?? 0) - (cardWidths.min() ?? 0) < 2)
-assert(detailColumns.frame.width > 510, "advanced CPU/RAM columns must fill popup")
-assert(abs(detailColumns.frame.minX - detailStack.bounds.minX) < 2)
-assert(abs(detailColumns.frame.maxX - detailStack.bounds.maxX) < 2)
-assert(detailColumns.arrangedSubviews.count == 2)
-let detailWidths = detailColumns.arrangedSubviews.map { $0.frame.width }
-assert(abs(detailWidths[0] - detailWidths[1]) < 2)
 // Overview is the default and can be reached again from the advanced page.
 let pageScrolls = layoutRoot.subviews.compactMap { $0 as? NSScrollView }
-assert(pageScrolls.count == 2)
-assert(!pageScrolls[0].isHidden && pageScrolls[1].isHidden)
+assert(pageScrolls.count == 5)
+assert(!pageScrolls[0].isHidden && pageScrolls.dropFirst().allSatisfy { $0.isHidden })
 layoutProbe.overviewRAM.onSelect?()
-assert(pageScrolls[0].isHidden && !pageScrolls[1].isHidden)
+assert(pageScrolls[0].isHidden && !pageScrolls[3].isHidden)
+assert(layoutProbe.selectedDetail == 2)
+for i in 0..<4 {
+    layoutProbe.showDetail(i)
+    assert(layoutProbe.selectedDetail == i)
+    assert(pageScrolls.enumerated().allSatisfy { $0.element.isHidden == ($0.offset != i + 1) })
+}
 layoutProbe.showOverview()
-assert(!pageScrolls[0].isHidden && pageScrolls[1].isHidden)
+assert(!pageScrolls[0].isHidden && pageScrolls.dropFirst().allSatisfy { $0.isHidden })
 
 // Regression: short and long names must start at the same left edge, with the
 // full available name-column width rather than their own intrinsic width.

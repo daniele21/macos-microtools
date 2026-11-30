@@ -9,7 +9,7 @@ all: build
 bin:
 	mkdir -p bin
 
-bin/menumeter-combined.swift: tools/shared/AppleSMC.swift tools/menumeter/menumeter.swift | bin
+bin/menumeter-combined.swift: tools/shared/PulseUI.swift tools/menumeter/menumeter.swift | bin
 	cat $^ > $@
 
 bin/menumeter: bin/menumeter-combined.swift | bin
@@ -33,7 +33,7 @@ refresh-menumeter:
 	@pkill -x menumeter 2>/dev/null || true
 	@sleep 1
 	@nohup $(PREFIX)/menumeter >/dev/null 2>&1 </dev/null &
-	@echo "✓ MenuMeter refreshed (v4.3)"
+	@echo "✓ SystemPulse refreshed"
 
 bin/TerminalClip.app/Contents/MacOS/TerminalClip: tools/terminalclip/terminalclip.swift tools/terminalclip/Info.plist | bin
 	mkdir -p bin/TerminalClip.app/Contents/MacOS
@@ -69,7 +69,7 @@ install: build
 	mkdir -p $(PREFIX)
 	install -m 755 bin/menumeter $(PREFIX)/menumeter
 	cp bin/menumeter-combined.swift $(PREFIX)/menumeter.swift
-	@echo "✓ MenuMeter installed to $(PREFIX)/menumeter"
+	@echo "✓ SystemPulse installed to $(PREFIX)/menumeter"
 	$(MAKE) install-terminalclip
 	$(MAKE) install-runnerpulse
 	$(MAKE) install-displaypulse
@@ -440,3 +440,94 @@ disable-whatspulse-login:
 
 status-whatspulse-login:
 	@/bin/bash tools/whatspulse/login-item.sh status
+
+
+# ThermalPulse is independently installable via the standard PulseHub contract.
+.PHONY: build-thermalpulse test-thermalpulse install-thermalpulse refresh-thermalpulse uninstall-thermalpulse enable-thermalpulse-login disable-thermalpulse-login status-thermalpulse-login
+THERMALPULSE_SOURCES = tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/thermalpulse/thermalpulse.swift
+
+bin/thermalpulse-combined.swift: $(THERMALPULSE_SOURCES) | bin
+	cat $^ > $@
+
+bin/ThermalPulse.app/Contents/MacOS/ThermalPulse: bin/thermalpulse-combined.swift tools/thermalpulse/Info.plist
+	mkdir -p bin/ThermalPulse.app/Contents/MacOS
+	$(SWIFTC) $(SWIFTFLAGS) -framework AppKit -framework IOKit $< -o $@
+	cp tools/thermalpulse/Info.plist bin/ThermalPulse.app/Contents/Info.plist
+	codesign --force --sign - bin/ThermalPulse.app
+
+build-thermalpulse: bin/ThermalPulse.app/Contents/MacOS/ThermalPulse
+
+test-thermalpulse: build-thermalpulse
+	$(SWIFTC) -D THERMALPULSE_TEST -framework AppKit -framework IOKit bin/thermalpulse-combined.swift -o bin/thermalpulse-tests
+	./bin/thermalpulse-tests
+	plutil -lint bin/ThermalPulse.app/Contents/Info.plist
+	bash -n tools/thermalpulse/login-item.sh
+
+install-thermalpulse: build-thermalpulse
+	mkdir -p "$(HOME)/.local/opt"
+	rm -rf "$(HOME)/.local/opt/ThermalPulse.app"
+	ditto bin/ThermalPulse.app "$(HOME)/.local/opt/ThermalPulse.app"
+
+refresh-thermalpulse:
+	$(MAKE) -B build-thermalpulse
+	@pkill -x ThermalPulse 2>/dev/null || true
+	$(MAKE) install-thermalpulse
+	open -n "$(HOME)/.local/opt/ThermalPulse.app"
+
+enable-thermalpulse-login: install-thermalpulse
+	bash tools/thermalpulse/login-item.sh enable
+
+disable-thermalpulse-login:
+	bash tools/thermalpulse/login-item.sh disable
+
+status-thermalpulse-login:
+	bash tools/thermalpulse/login-item.sh status
+
+uninstall-thermalpulse: disable-thermalpulse-login
+	@pkill -x ThermalPulse 2>/dev/null || true
+	rm -rf "$(HOME)/.local/opt/ThermalPulse.app"
+
+# PowerPulse is independently installable via the standard PulseHub contract.
+.PHONY: build-powerpulse test-powerpulse install-powerpulse refresh-powerpulse uninstall-powerpulse enable-powerpulse-login disable-powerpulse-login status-powerpulse-login
+POWERPULSE_SOURCES = tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/powerpulse/PowerCore.swift tools/powerpulse/powerpulse.swift
+
+bin/powerpulse-combined.swift: $(POWERPULSE_SOURCES) | bin
+	cat $^ > $@
+
+bin/PowerPulse.app/Contents/MacOS/PowerPulse: bin/powerpulse-combined.swift tools/powerpulse/Info.plist
+	mkdir -p bin/PowerPulse.app/Contents/MacOS
+	$(SWIFTC) $(SWIFTFLAGS) -framework AppKit -framework IOKit $< -o $@
+	cp tools/powerpulse/Info.plist bin/PowerPulse.app/Contents/Info.plist
+	codesign --force --sign - bin/PowerPulse.app
+
+build-powerpulse: bin/PowerPulse.app/Contents/MacOS/PowerPulse
+
+test-powerpulse: build-powerpulse
+	$(SWIFTC) -D POWERPULSE_TEST -framework AppKit -framework IOKit bin/powerpulse-combined.swift -o bin/powerpulse-tests
+	./bin/powerpulse-tests
+	plutil -lint bin/PowerPulse.app/Contents/Info.plist
+	bash -n tools/powerpulse/login-item.sh
+
+install-powerpulse: build-powerpulse
+	mkdir -p "$(HOME)/.local/opt"
+	rm -rf "$(HOME)/.local/opt/PowerPulse.app"
+	ditto bin/PowerPulse.app "$(HOME)/.local/opt/PowerPulse.app"
+
+refresh-powerpulse:
+	$(MAKE) -B build-powerpulse
+	@pkill -x PowerPulse 2>/dev/null || true
+	$(MAKE) install-powerpulse
+	open -n "$(HOME)/.local/opt/PowerPulse.app"
+
+enable-powerpulse-login: install-powerpulse
+	bash tools/powerpulse/login-item.sh enable
+
+disable-powerpulse-login:
+	bash tools/powerpulse/login-item.sh disable
+
+status-powerpulse-login:
+	bash tools/powerpulse/login-item.sh status
+
+uninstall-powerpulse: disable-powerpulse-login
+	@pkill -x PowerPulse 2>/dev/null || true
+	rm -rf "$(HOME)/.local/opt/PowerPulse.app"

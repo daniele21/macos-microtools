@@ -1,3 +1,11 @@
+# SystemPulse (formerly MenuMeter)
+
+Native macOS performance monitor, with the original `menumeter` executable and login identity for compatibility. CPU, GPU, RAM, pressure, swap I/O and process attribution remain together. The overview opens by default; select a resource to inspect only that resource, or open all processes. The menu bar offers Minimal, Compact (default) and Detailed via the ellipsis menu. Diagnostics, login and quit are also in that menu. Temperature/fan collection now belongs to independent ThermalPulse; SystemPulse retains an OS thermal-state warning and diagnostic snapshot. CPU/GPU/RAM sampling and process throttling are unchanged.
+
+`make test-menumeter && make refresh-menumeter`
+
+## Previous implementation history
+
 # MenuMeter v5.0
 
 A minimalist, high-performance macOS menu bar monitor for CPU, integrated GPU, RAM, Memory Pressure, Swap I/O, and Thermal State.
@@ -107,23 +115,3 @@ swiftc -O -framework AppKit -framework IOKit tools/menumeter/menumeter.swift -o 
 
 
 
-## ThermalPulse (experimental)
-A compact thermal row in Panoramica links to the detailed section. CPU/GPU
-are the maximum valid readings from Apple Silicon SMC keys with Tp/Te/Tg
-prefixes, not a calibrated die-wide temperature. Key naming is heuristic,
-varies by generation and is not guaranteed. Fan speed is actual RPM (Ac);
-percentage is RPM / reported maximum (Mx), not duty cycle. Missing data is
-shown as unavailable; zero RPM and zero fans are valid distinct readings.
-Samples run on a serial utility queue, at most every 5 seconds with the
-popover open and 15 seconds otherwise (timer resolution 2 seconds).
-Discovery is cached; complete loss triggers a rate-limited reconnect.
-No write commands, sudo, daemons or external utilities. Thermal state still
-comes from ProcessInfo. Power/IOReport and historical charts are deferred; live five-minute sampled min/mean/max summaries are available.
-The shared read-only AppleSMC implementation is compiled into both tools.
-References: https://github.com/sebhildebrandt/macos-smc/blob/main/docs/smc-keys.md
-and https://github.com/agoodkind/macos-smc-fan/blob/main/docs/research.md .
-Use make test-menumeter and verify readings on actual hardware.
-
-ThermalPulse now includes F*Mn (minimum), range percentage (RPM minus minimum divided by maximum minus minimum), remaining RPM headroom, and a compact first-fan range bar. Values outside the declared range are not normalized. In-memory five-minute summaries show min/sample-average/max for CPU, GPU and highest fan RPM. These are sample-weighted, not time-weighted; no data is persisted.
-
-ThermalPulse also draws timestamp-based CPU/GPU (0–125 °C) and max fan RPM (0 to observed/reported maximum) graphs for the same rolling five-minute samples. Gaps in readings are left disconnected. No disk persistence or extra menu bar width.

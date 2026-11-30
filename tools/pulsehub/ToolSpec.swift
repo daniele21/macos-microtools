@@ -10,7 +10,7 @@ struct ToolSpec: Identifiable {
 
     // Legacy metadata only; never used as the list of available tools.
     private static let legacy: [ToolSpec] = [
-        .init(id: "menumeter", name: "MenuMeter", detail: "CPU, memory, GPU and system metrics", symbol: "cpu", bundle: nil, loginLabel: "com.user.menumeter"),
+        .init(id: "menumeter", name: "SystemPulse", detail: "CPU, GPU, memory pressure and processes", symbol: "cpu", bundle: nil, loginLabel: "com.user.menumeter"),
         .init(id: "displaypulse", name: "DisplayPulse", detail: "External display brightness", symbol: "sun.max", bundle: "com.daniele.displaypulse", loginLabel: "com.daniele.displaypulse"),
         .init(id: "portpulse", name: "PortPulse", detail: "Local network listeners", symbol: "network", bundle: "com.daniele.portpulse", loginLabel: "com.daniele.portpulse"),
         .init(id: "llmpulse", name: "LLMPulse", detail: "AI usage and quota limits", symbol: "brain", bundle: "com.daniele.llmpulse", loginLabel: "com.daniele.llmpulse"),

@@ -6,6 +6,7 @@ let specs = try ToolSpec.discover(in: root)
 precondition(Set(specs.map(\.id)).count == specs.count)
 precondition(!specs.contains { $0.id == "pulsehub" })
 let meter = specs.first { $0.id == "menumeter" }!
+precondition(meter.name == "SystemPulse" && meter.loginLabel == "com.user.menumeter")
 precondition(meter.installedURL(home: home).path == "/tmp/Pulse Hub & Test/.local/bin/menumeter")
 let port = specs.first { $0.id == "portpulse" }!
 precondition(port.executable(in: port.installedURL(home: home)).path.hasSuffix("/PortPulse.app/Contents/MacOS/PortPulse"))
@@ -13,7 +14,9 @@ precondition(port.loginLabel == "com.daniele.portpulse")
 precondition(specs.first { $0.id == "runnerpulse" }!.loginLabel != "com.daniele.runnerpulse.observer")
 for (id, name, label, symbol) in [
     ("linkedinpulse", "LinkedInPulse", "com.daniele.linkedinpulse", "person.crop.rectangle"),
-    ("whatspulse", "WhatsPulse", "com.daniele.whatspulse", "bubble.left.and.bubble.right")
+    ("whatspulse", "WhatsPulse", "com.daniele.whatspulse", "bubble.left.and.bubble.right"),
+    ("thermalpulse", "ThermalPulse", "com.daniele.thermalpulse", "thermometer.medium"),
+    ("powerpulse", "PowerPulse", "com.daniele.powerpulse", "bolt")
 ] {
     guard let tool = specs.first(where: { $0.id == id }) else {
         fatalError("Missing social tool in main catalog: \(id)")
