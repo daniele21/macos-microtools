@@ -536,3 +536,7 @@ status-powerpulse-login:
 uninstall-powerpulse: disable-powerpulse-login
 	@pkill -x PowerPulse 2>/dev/null || true
 	rm -rf "$(HOME)/.local/opt/PowerPulse.app"
+
+.PHONY: test-menubar-contract
+test-menubar-contract:
+	bash tools/shared/check-menubar-contract.sh
