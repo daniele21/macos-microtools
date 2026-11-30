@@ -39,10 +39,54 @@ private enum UnreadSignal {
     }
 }
 
+private enum PanelSize: Int, CaseIterable {
+    case compact, standard, large
+
+    var title: String {
+        switch self {
+        case .compact: return "Compact"
+        case .standard: return "Standard"
+        case .large: return "Large"
+        }
+    }
+
+    var preferred: CGSize {
+        switch self {
+        case .compact: return CGSize(width: 610, height: 550)
+        case .standard: return CGSize(width: 840, height: 640)
+        case .large: return CGSize(width: 1080, height: 780)
+        }
+    }
+
+    var zoom: CGFloat { self == .compact ? 0.85 : 1 }
+
+    func fitting(_ available: CGSize) -> CGSize {
+        CGSize(width: max(1, min(preferred.width, available.width - 30)),
+               height: max(1, min(preferred.height, available.height - 44)))
+    }
+
+    static func resolve(saved: Int?, legacyCompact: Bool) -> PanelSize {
+        if let saved, let size = PanelSize(rawValue: saved) { return size }
+        return legacyCompact ? .compact : .standard
+    }
+}
+
+private enum PanelPresentation {
+    static func unreadLabel(_ count: Int?) -> String {
+        guard let count else { return "Unread status unavailable" }
+        if count == 0 { return "No unread activity reported" }
+        return "\(count) unread · site indicator"
+    }
+}
+
 @MainActor
 private final class WhatsPulseViewController: NSViewController, WKNavigationDelegate, WKUIDelegate {
     private let status = NSTextField(labelWithString: "Ready")
     private let progress = NSProgressIndicator()
+    private let unreadLabel = NSTextField(labelWithString: PanelPresentation.unreadLabel(nil))
+    private let retryButton = NSButton(title: "Retry", target: nil, action: nil)
+    private lazy var pinButton = button("pin", help: "Pin popover", action: #selector(togglePin))
+    private var pinned = false
     private var progressObservation: NSKeyValueObservation?
     private var started = false
     private var failed = false
@@ -52,11 +96,14 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
     private var unread: Int?
     private var notificationPending = false
     private let preferences = UserDefaults.standard
-    private lazy var notificationButton = button("bell", help: "Enable unread activity notifications", action: #selector(toggleNotifications))
     var onUnread: ((Int?) -> Void)?
     var onResize: (() -> Void)?
     var panelVisible: () -> Bool = { false }
-    var compact: Bool { preferences.bool(forKey: "compactMode") }
+    var onPinChange: ((Bool) -> Void)?
+    var sizePreset: PanelSize {
+        PanelSize.resolve(saved: preferences.object(forKey: "panelSize") as? Int,
+                          legacyCompact: preferences.bool(forKey: "compactMode"))
+    }
     private var notificationsEnabled: Bool { preferences.bool(forKey: "notificationsEnabled") }
 
     private lazy var webView: WKWebView = {
@@ -81,65 +128,101 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
 
     override func loadView() {
         let root = NSView()
+        let mark = NSImageView(image: NSImage(systemSymbolName: "message.circle.fill", accessibilityDescription: nil) ?? NSImage(size: NSSize(width: 22, height: 22)))
+        mark.contentTintColor = .systemGreen
+        mark.translatesAutoresizingMaskIntoConstraints = false
         let title = NSTextField(labelWithString: "WhatsPulse")
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
-        status.font = .systemFont(ofSize: 11)
-        status.textColor = .secondaryLabelColor
-        status.lineBreakMode = .byTruncatingTail
-        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let labels = NSStackView(views: [title, status])
-        labels.orientation = .vertical
-        labels.alignment = .leading
-        labels.spacing = 2
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let reload = button("arrow.clockwise", help: "Reload WhatsApp Web", action: #selector(reloadPage))
-        let browser = button("safari", help: "Open WhatsApp Web in browser (separate session)", action: #selector(openBrowser))
-        let quit = button("power", help: "Quit WhatsPulse", action: #selector(quitApp))
-        let resize = button("arrow.left.and.right", help: "Toggle compact / full view", action: #selector(toggleCompact))
         let reply = button("arrowshape.turn.up.left", help: "Focus reply in selected chat (⌘⇧R)", action: #selector(focusReply))
         reply.keyEquivalent = "r"
         reply.keyEquivalentModifierMask = [.command, .shift]
-        updateNotificationButton()
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let header = NSStackView(views: [labels, spacer, reply, resize, notificationButton, reload, browser, quit])
+        let reload = button("arrow.clockwise", help: "Reload WhatsApp Web (⌘R)", action: #selector(reloadPage))
+        reload.keyEquivalent = "r"
+        reload.keyEquivalentModifierMask = [.command]
+        let browser = button("arrow.up.right.square", help: "Open in browser (separate session)", action: #selector(openBrowser))
+        let settings = button("gearshape", help: "Settings", action: #selector(showSettings(_:)))
+        let header = NSStackView(views: [mark, title, spacer, reply, reload, browser, pinButton, settings])
         header.orientation = .horizontal
         header.alignment = .centerY
-        header.spacing = 8
-        header.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
-        header.translatesAutoresizingMaskIntoConstraints = false
+        header.spacing = 6
+        header.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
 
         progress.style = .bar
         progress.isIndeterminate = false
         progress.minValue = 0
         progress.maxValue = 1
         progress.isHidden = true
-        progress.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(header)
-        root.addSubview(progress)
-        root.addSubview(webView)
+
+        let topRule = NSBox()
+        topRule.boxType = .separator
+        let bottomRule = NSBox()
+        bottomRule.boxType = .separator
+        status.font = .systemFont(ofSize: 11)
+        status.textColor = .secondaryLabelColor
+        status.lineBreakMode = .byTruncatingTail
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        unreadLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        unreadLabel.textColor = .secondaryLabelColor
+        unreadLabel.lineBreakMode = .byTruncatingTail
+        unreadLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        retryButton.target = self
+        retryButton.action = #selector(reloadPage)
+        retryButton.bezelStyle = .rounded
+        retryButton.controlSize = .small
+        retryButton.isHidden = true
+        let footerSpacer = NSView()
+        footerSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let footer = NSStackView(views: [status, retryButton, footerSpacer, unreadLabel])
+        footer.orientation = .horizontal
+        footer.alignment = .centerY
+        footer.spacing = 6
+        footer.edgeInsets = NSEdgeInsets(top: 3, left: 12, bottom: 3, right: 12)
+
+        for child in [header, topRule, progress, webView, bottomRule, footer] as [NSView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(child)
+        }
         NSLayoutConstraint.activate([
+            mark.widthAnchor.constraint(equalToConstant: 24),
+            mark.heightAnchor.constraint(equalToConstant: 24),
             header.topAnchor.constraint(equalTo: root.topAnchor),
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             header.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            header.heightAnchor.constraint(equalToConstant: 54),
-            progress.topAnchor.constraint(equalTo: header.bottomAnchor),
+            header.heightAnchor.constraint(equalToConstant: 42),
+            topRule.topAnchor.constraint(equalTo: header.bottomAnchor),
+            topRule.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            topRule.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            topRule.heightAnchor.constraint(equalToConstant: 1),
+            progress.topAnchor.constraint(equalTo: topRule.bottomAnchor),
             progress.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             progress.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             progress.heightAnchor.constraint(equalToConstant: 3),
             webView.topAnchor.constraint(equalTo: progress.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: root.bottomAnchor)
+            webView.bottomAnchor.constraint(equalTo: bottomRule.topAnchor),
+            bottomRule.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bottomRule.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bottomRule.heightAnchor.constraint(equalToConstant: 1),
+            bottomRule.bottomAnchor.constraint(equalTo: footer.topAnchor),
+            footer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            footer.heightAnchor.constraint(equalToConstant: 26)
         ])
         view = root
-        applyCompactMode()
+        applySizePreset()
+        updatePin()
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] _, change in
             let value = change.newValue ?? 0
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.failed else { return }
                 self.progress.doubleValue = value
-                self.progress.isHidden = value >= 1
+                self.progress.isHidden = value >= 1 || !self.webView.isLoading
             }
         }
     }
@@ -147,10 +230,70 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
     private func button(_ symbol: String, help: String, action: Selector) -> NSButton {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: help) ?? NSImage(size: NSSize(width: 16, height: 16))
         let button = NSButton(image: image, target: self, action: action)
-        button.bezelStyle = .texturedRounded
+        button.bezelStyle = .regularSquare
+        button.isBordered = false
+        button.imagePosition = .imageOnly
         button.toolTip = help
         button.setAccessibilityLabel(help)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 30),
+            button.heightAnchor.constraint(equalToConstant: 28)
+        ])
         return button
+    }
+
+    private func updatePin() {
+        let hint = pinned ? "Unpin popover" : "Pin popover"
+        pinButton.image = NSImage(systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: hint)
+        pinButton.contentTintColor = pinned ? .systemGreen : .secondaryLabelColor
+        pinButton.toolTip = hint
+        pinButton.setAccessibilityLabel(hint)
+    }
+
+    @objc private func togglePin() {
+        pinned.toggle()
+        updatePin()
+        onPinChange?(pinned)
+    }
+
+    private func updateStatus(_ message: String, isError: Bool = false) {
+        status.stringValue = message
+        status.toolTip = message
+        status.textColor = isError ? .systemRed : .secondaryLabelColor
+        retryButton.isHidden = !failed
+    }
+
+    private func updateUnreadLabel() {
+        unreadLabel.stringValue = PanelPresentation.unreadLabel(unread)
+        unreadLabel.toolTip = unreadLabel.stringValue
+        unreadLabel.textColor = (unread ?? 0) > 0 ? .systemGreen : .secondaryLabelColor
+    }
+
+    @objc private func showSettings(_ sender: NSButton) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func item(_ title: String, action: Selector, checked: Bool? = nil, tag: Int = 0) -> NSMenuItem {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.tag = tag
+            if let checked { entry.state = checked ? .on : .off }
+            return entry
+        }
+        let sizes = NSMenuItem(title: "Panel size", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        for size in PanelSize.allCases {
+            submenu.addItem(item(size.title, action: #selector(changeSize(_:)), checked: sizePreset == size, tag: size.rawValue))
+        }
+        sizes.submenu = submenu
+        menu.addItem(sizes)
+        let notifications = item("Unread activity notifications", action: #selector(toggleNotifications), checked: notificationsEnabled)
+        notifications.isEnabled = !notificationPending
+        menu.addItem(notifications)
+        menu.addItem(.separator())
+        menu.addItem(item("Quit WhatsPulse", action: #selector(quitApp)))
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
     }
 
     func startIfNeeded() {
@@ -165,13 +308,14 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
         monitorTimer?.tolerance = 2
     }
 
-    private func applyCompactMode() {
-        webView.pageZoom = compact ? 0.85 : 1.0
+    private func applySizePreset() {
+        webView.pageZoom = sizePreset.zoom
     }
 
-    @objc private func toggleCompact() {
-        preferences.set(!compact, forKey: "compactMode")
-        applyCompactMode()
+    @objc private func changeSize(_ sender: NSMenuItem) {
+        guard let size = PanelSize(rawValue: sender.tag) else { return }
+        preferences.set(size.rawValue, forKey: "panelSize")
+        applySizePreset()
         onResize?()
     }
 
@@ -190,7 +334,7 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
         webView.evaluateJavaScript(js) { [weak self] result, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if (result as? Bool) != true { self.status.stringValue = "Select a conversation, then click its reply field" }
+                if (result as? Bool) != true { self.updateStatus("Select a conversation, then click its reply field") }
             }
         }
     }
@@ -199,6 +343,7 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
         monitorGeneration += 1
         sampleInFlight = false
         unread = nil
+        updateUnreadLabel()
         onUnread?(nil)
     }
 
@@ -218,18 +363,11 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
                 let next = UnreadSignal.count(title: value?["title"] as? String ?? "", ready: value?["ready"] as? Bool ?? false)
                 let notify = UnreadSignal.shouldNotify(previous: self.unread, current: next, panelVisible: self.panelVisible())
                 self.unread = next
+                self.updateUnreadLabel()
                 self.onUnread?(next)
                 if notify && self.notificationsEnabled { self.postNotification() }
             }
         }
-    }
-
-    private func updateNotificationButton() {
-        let enabled = notificationsEnabled
-        let hint = enabled ? "Disable unread activity notifications" : "Enable unread activity notifications"
-        notificationButton.image = NSImage(systemSymbolName: enabled ? "bell.fill" : "bell", accessibilityDescription: hint)
-        notificationButton.toolTip = hint
-        notificationButton.setAccessibilityLabel(hint)
     }
 
     @objc private func toggleNotifications() {
@@ -237,7 +375,7 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
         if notificationsEnabled {
             preferences.set(false, forKey: "notificationsEnabled")
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-            updateNotificationButton()
+            updateStatus("Activity notifications disabled")
             return
         }
         notificationPending = true
@@ -246,10 +384,9 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
                 guard let self else { return }
                 self.notificationPending = false
                 self.preferences.set(granted && error == nil, forKey: "notificationsEnabled")
-                self.updateNotificationButton()
-                self.status.stringValue = granted && error == nil
-                    ? "Unread activity notifications enabled"
-                    : "Notifications unavailable · check macOS Settings"
+                self.updateStatus(granted && error == nil
+                    ? "Activity notifications enabled"
+                    : "Notifications unavailable · check macOS Settings")
             }
         }
     }
@@ -265,7 +402,7 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
     private func loadHome() {
         resetSignal()
         failed = false
-        status.stringValue = "Loading WhatsApp Web…"
+        updateStatus("Loading WhatsApp Web…")
         progress.doubleValue = 0
         progress.isHidden = false
         webView.load(URLRequest(url: homeURL))
@@ -274,7 +411,10 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
     @objc private func reloadPage() {
         failed = false
         if let url = webView.url, NavigationPolicy.isWhatsApp(url) {
-            status.stringValue = "Reloading…"
+            resetSignal()
+            updateStatus("Reloading…")
+            progress.doubleValue = 0
+            progress.isHidden = false
             webView.reload()
         } else {
             loadHome()
@@ -304,7 +444,7 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
             if action.navigationType == .linkActivated, NavigationPolicy.isExternalWeb(url) {
                 NSWorkspace.shared.open(url)
             } else if action.targetFrame?.isMainFrame == true {
-                status.stringValue = "Navigation blocked · open in browser if needed"
+                updateStatus("Navigation blocked · open in browser if needed")
             }
         }
     }
@@ -319,14 +459,14 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         resetSignal()
         failed = false
-        status.stringValue = "Loading WhatsApp Web…"
+        updateStatus("Loading WhatsApp Web…")
         progress.isHidden = false
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         failed = false
         progress.isHidden = true
-        status.stringValue = "web.whatsapp.com"
+        updateStatus("WhatsApp Web · local session")
         sampleUnread()
     }
 
@@ -344,14 +484,14 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
         failed = true
         progress.isHidden = true
         // Do not log page contents, URLs with parameters, or session data.
-        status.stringValue = "Could not load · reload or open browser"
+        updateStatus("Could not load WhatsApp Web", isError: true)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         resetSignal()
         failed = true
         progress.isHidden = true
-        status.stringValue = "Web content stopped · click reload"
+        updateStatus("Web content stopped", isError: true)
     }
 }
 
@@ -385,6 +525,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
         }
         controller.panelVisible = { [weak self] in self?.popover.isShown ?? false }
         controller.onResize = { [weak self] in self?.resizePopover() }
+        controller.onPinChange = { [weak self] pinned in
+            self?.popover.behavior = pinned ? .applicationDefined : .transient
+        }
         controller.startIfNeeded()
     }
 
@@ -407,9 +550,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
     private func resizePopover() {
         let available = (item.button?.window?.screen ?? NSScreen.main)?.visibleFrame.size
             ?? NSSize(width: 1024, height: 768)
-        let size = controller.compact ? NSSize(width: 610, height: 550) : NSSize(width: 840, height: 640)
-        popover.contentSize = NSSize(width: max(1, min(size.width, available.width - 30)),
-                                     height: max(1, min(size.height, available.height - 30)))
+        popover.contentSize = controller.sizePreset.fitting(available)
     }
 
     @objc private func toggle() {
@@ -452,7 +593,18 @@ struct WhatsPulse {
             precondition(!UnreadSignal.shouldNotify(previous: nil, current: 2, panelVisible: false))
             precondition(!UnreadSignal.shouldNotify(previous: 1, current: 2, panelVisible: true))
             precondition(!UnreadSignal.shouldNotify(previous: 2, current: 2, panelVisible: false))
-            print("WhatsPulse navigation and unread signal tests passed")
+            precondition(PanelSize.resolve(saved: nil, legacyCompact: true) == .compact)
+            precondition(PanelSize.resolve(saved: nil, legacyCompact: false) == .standard)
+            precondition(PanelSize.resolve(saved: 2, legacyCompact: true) == .large)
+            precondition(PanelSize.resolve(saved: 99, legacyCompact: false) == .standard)
+            precondition(PanelSize.compact.zoom == 0.85 && PanelSize.large.zoom == 1)
+            let standard = PanelSize.standard.fitting(CGSize(width: 1440, height: 900))
+            precondition(standard.width == 840 && standard.height == 640)
+            let constrained = PanelSize.large.fitting(CGSize(width: 800, height: 600))
+            precondition(constrained.width == 770 && constrained.height == 556)
+            precondition(PanelPresentation.unreadLabel(nil) != PanelPresentation.unreadLabel(0))
+            precondition(PanelPresentation.unreadLabel(3) == "3 unread · site indicator")
+            print("WhatsPulse navigation, unread signal and presentation tests passed")
             return
         }
         let app = NSApplication.shared
