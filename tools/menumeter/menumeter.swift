@@ -68,15 +68,17 @@ private enum MenuBarText {
                 output.append(NSAttributedString(string: percent(item.1), attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
             }
         }
-        output.append(NSAttributedString(string: severity == 2 ? " ■" : severity == 1 ? " ▲" : "  ",
-            attributes: [.font: font, .foregroundColor: severity == 2 ? NSColor.systemRed : NSColor.systemOrange]))
+        if severity > 0 {
+            output.append(NSAttributedString(string: severity == 2 ? " ■" : " ▲",
+                attributes: [.font: font, .foregroundColor: severity == 2 ? NSColor.systemRed : NSColor.systemOrange]))
+        }
         return output
     }
 
-    // Stable width even as values cross 9/10/100%, or a sensor is unavailable.
+    // No space padding: measure the current percentage as displayed.
     static func percent(_ value: Double?) -> String {
-        guard let value = value, value.isFinite, value >= 0 else { return "   —" }
-        return String(format: "%3.0f%%", min(100, value))
+        guard let value = value, value.isFinite, value >= 0 else { return "—" }
+        return String(format: "%.0f%%", min(100, value))
     }
 
     static func make(cpu: Double?, gpu: Double?, ram: Double?, severity: Int) -> String {
@@ -84,9 +86,7 @@ private enum MenuBarText {
         return "CPU \(percent(cpu)) · GPU \(percent(gpu)) · RAM \(percent(ram)) \(alert)"
     }
 
-    // Measure worst-case text at startup and reserve that width for the whole
-    // session. The reserved item never resizes when percentages or alerts change.
-    // A 16pt buffer covers the native NSStatusBarButton text insets.
+    // Initial maximum width; live content uses the shared measured-width renderer.
     static let fixedWidth: CGFloat = {
         let cases = [
             styled(cpu: 100, gpu: 100, ram: 100, severity: 2),
@@ -128,11 +128,10 @@ private enum MenuBarText {
                    color: available ? color : .secondaryLabelColor)
         }
 
-        // Reserve alert space even when memory pressure is normal, preventing
-        // all neighboring menu bar icons from shifting as the state changes.
+        // Omit the alert slot when memory pressure is normal.
         let glyph = severity == 2 ? "■" : (severity == 1 ? "▲" : " ")
         let alertColor: NSColor = severity == 2 ? .systemRed : .systemOrange
-        append(" \(glyph)", font: dotFont, color: alertColor)
+        if severity > 0 { append(" \(glyph)", font: dotFont, color: alertColor) }
         return output
     }
 }
@@ -2053,7 +2052,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         super.init()
 
         if let button = status.button {
-            PulseMenuBar.applyNativeTitle(button, MenuBarText.presentation(cpu: nil, gpu: nil, ram: nil, severity: 0, mode: MenuBarText.mode))
+            PulseMenuBar.applyNativeTitle(status, MenuBarText.presentation(cpu: nil, gpu: nil, ram: nil, severity: 0, mode: MenuBarText.mode))
             button.target = self
             button.action = #selector(togglePopover)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -2066,7 +2065,6 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
 
         dashboard.onStatusModeChange = { [weak self] in
             guard let self = self else { return }
-            PulseMenuBar.resize(self.status, width: MenuBarText.width(for: MenuBarText.mode))
             self.update()
         }
         dashboard.onQuit = { [weak self] in
@@ -2430,7 +2428,7 @@ final class MenuMeter: NSObject, NSPopoverDelegate {
         }
 
         let severity = latestHealth?.severity ?? 0
-        PulseMenuBar.applyNativeTitle(status.button, MenuBarText.presentation(cpu: latestCPUData?.total,
+        PulseMenuBar.applyNativeTitle(status, MenuBarText.presentation(cpu: latestCPUData?.total,
             gpu: gpuDevices.compactMap { $0.utilization }.max(),
             ram: latestRAMStats.map { $0.total > 0 ? 100 * $0.used / $0.total : 0 },
             severity: severity, mode: MenuBarText.mode))
@@ -2454,10 +2452,10 @@ let statusCases = [
     MenuBarText.make(cpu: nil, gpu: nil, ram: nil, severity: 1),
     MenuBarText.make(cpu: 9, gpu: 10, ram: 99, severity: 0)
 ]
-assert(Set(statusCases.map { $0.count }).count == 1, "menu bar must be stable at every utilization")
-assert(statusCases[0].contains("CPU   8%"))
+assert(statusCases[0].count < statusCases[1].count, "short values should not reserve unused digits")
+assert(statusCases[0].contains("CPU 8%"))
 assert(statusCases[1].contains("GPU 100%"))
-assert(statusCases[2].contains("GPU    —"))
+assert(statusCases[2].contains("GPU —"))
 // Check the actual attributed layout, not only the fallback plain text.
 // Reserve enough width for the widest styled content plus AppKit insets.
 let statusStyleCases = [
@@ -2476,7 +2474,7 @@ for mode in 0...2 {
 }
 print("MenuMeter status width: \(MenuBarText.fixedWidth)pt · case text widths: \(statusStyleCases.map { Int(ceil($0.size().width)) })pt")
 assert(statusStyleCases.allSatisfy { $0.string.contains("CPU") && $0.string.contains("GPU") && $0.string.contains("RAM") })
-assert(Set(statusStyleCases.map { $0.string.count }).count == 1)
+assert(PulseMenuBar.nativeWidth([statusStyleCases[0]]) < PulseMenuBar.nativeWidth([statusStyleCases[1]]))
 // CPU/GPU/RAM labels should use the foreground's primary adaptive color,
 // not the low-contrast secondary gray. Percentages keep their metric colors.
 let firstStyle = statusStyleCases[0]
