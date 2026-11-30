@@ -416,14 +416,31 @@ test-whatspulse: build-whatspulse
 
 install-whatspulse: build-whatspulse
 	mkdir -p "$(HOME)/.local/opt"
-	@pkill -x WhatsPulse 2>/dev/null || true
+	@uid=$(id -u); \
+		pkill -TERM -u "$uid" -x WhatsPulse 2>/dev/null || true; \
+		for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do \
+			if ! pgrep -u "$uid" -x WhatsPulse >/dev/null 2>&1; then exit 0; fi; \
+			sleep 0.25; \
+		done; \
+		echo "WhatsPulse is still running; installation aborted without replacing the app." >&2; exit 1
 	rm -rf "$(HOME)/.local/opt/WhatsPulse.app"
 	ditto bin/WhatsPulse.app "$(HOME)/.local/opt/WhatsPulse.app"
 
 refresh-whatspulse:
 	$(MAKE) -B build-whatspulse
 	$(MAKE) install-whatspulse
-	open "$(HOME)/.local/opt/WhatsPulse.app"
+	@uid=$(id -u); app="$(HOME)/.local/opt/WhatsPulse.app"; \
+		for attempt in 1 2 3; do \
+			if ! pgrep -u "$uid" -x WhatsPulse >/dev/null 2>&1; then \
+				/usr/bin/open "$app" || echo "Launch request failed (attempt $attempt/3)." >&2; \
+			fi; \
+			sleep 1; \
+			if pgrep -u "$uid" -x WhatsPulse >/dev/null 2>&1; then \
+				sleep 1; \
+				if pgrep -u "$uid" -x WhatsPulse >/dev/null 2>&1; then echo "WhatsPulse running."; exit 0; fi; \
+			fi; \
+		done; \
+		echo "WhatsPulse did not stay running. Run the installed executable directly in a GUI terminal to diagnose startup." >&2; exit 1
 
 uninstall-whatspulse:
 	@/bin/bash tools/whatspulse/login-item.sh disable
