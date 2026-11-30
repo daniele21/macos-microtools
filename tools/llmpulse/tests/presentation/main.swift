@@ -95,4 +95,12 @@ assertQuota(QuotaPresentation.usedLabel(nil, showRemaining: false) == "—", "un
 assertQuota(QuotaPresentation.menuTooltip(provider: .antigravity, snapshot: antigravity,
     fiveHour: auto, showRemaining: false, at: now).contains("Claude and GPT models"),
     "tooltip explains selected Antigravity family")
+assertQuota(QuotaMenuDensity.grouped.width(providerCount: 3) == 106, "one unified status item")
+assertQuota(QuotaMenuDensity.grouped.width(providerCount: 1) == 38, "single visible provider")
+assertQuota(QuotaMenuDensity.iconOnly.width(providerCount: 3) == 28, "icon width independent of provider count")
+assertQuota(QuotaMenuDensity.grouped.isGrouped && QuotaMenuDensity.iconOnly.isGrouped && !QuotaMenuDensity.minimal.isGrouped, "grouped mode classification")
+assertQuota(QuotaMenuSignal.assess([[codexFive, codexWeekly]]) == .warning, "warning across quota windows")
+assertQuota(QuotaMenuSignal.assess([[full, nil], [nil, nil]]) == .critical, "critical overrides unknown")
+assertQuota(QuotaMenuSignal.assess([[nil, nil]]) == .unavailable, "unknown distinct from healthy")
+assertQuota(QuotaMenuSignal.assess([[window("normal", "5h", 10), nil]]) == .normal, "weekly absence alone is not an error")
 print("LLMPulse presentation tests passed")
