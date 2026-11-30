@@ -41,7 +41,7 @@ private enum MenuBarText {
                      presentation(cpu: nil, gpu: nil, ram: nil, severity: 1, mode: mode),
                      presentation(cpu: 50, gpu: 50, ram: 50, severity: 1, mode: mode),
                      presentation(cpu: 0, gpu: 0, ram: 0, severity: 0, mode: mode)]
-        return ceil((cases.map { $0.size().width }.max() ?? 0) + 18)
+        return ceil((cases.map { $0.size().width }.max() ?? 0) + 16)
     }
     static func presentation(cpu: Double?, gpu: Double?, ram: Double?, severity: Int, mode: Int) -> NSAttributedString {
         if mode == 2 { return styled(cpu: cpu, gpu: gpu, ram: ram, severity: severity) }
@@ -94,7 +94,7 @@ private enum MenuBarText {
             styled(cpu: 8, gpu: 0, ram: 69, severity: 0)
         ]
         let maximumTextWidth = cases.map { $0.size().width }.max() ?? 0
-        return max(CGFloat(234), ceil(maximumTextWidth + 16))
+        return ceil(maximumTextWidth + 16)
     }()
 
     // Colored status text is deliberately subtle: small metric dots and
@@ -120,7 +120,7 @@ private enum MenuBarText {
         for (index, metric) in metrics.enumerated() {
             let (name, value, color) = metric
             if index > 0 {
-                append("  ", font: labelFont, color: .secondaryLabelColor)
+                append(" ", font: labelFont, color: .secondaryLabelColor)
             }
             let available = value.map { $0.isFinite && $0 >= 0 } ?? false
             append("●", font: dotFont, color: available ? color : .tertiaryLabelColor)
@@ -2469,7 +2469,7 @@ let statusStyleCases = [
 ]
 assert(statusStyleCases.allSatisfy { $0.size().width <= MenuBarText.fixedWidth - 16 },
        "colored labels must fit the reserved status-item width, including insets")
-assert(MenuBarText.fixedWidth >= 234)
+assert(MenuBarText.fixedWidth == ceil(statusStyleCases.map { $0.size().width }.max()! + 16))
 assert(MenuBarText.width(for: 0) < MenuBarText.width(for: 1))
 assert(MenuBarText.width(for: 1) < MenuBarText.width(for: 2))
 for mode in 0...2 {
