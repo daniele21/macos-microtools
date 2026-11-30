@@ -20,8 +20,10 @@ enum PulseMenuBar {
     static let gap: CGFloat = 2
     static let iconWidth: CGFloat = 12
     static let height: CGFloat = 18
-    private static let initialWidth: CGFloat = 2 * side + iconWidth
-    static let nativeInsets: CGFloat = 2 * side
+    private static let iconHeight: CGFloat = 14
+    private static let badgeSize: CGFloat = 7
+    static var nativeInsets: CGFloat { 2 * side }
+    private static var initialWidth: CGFloat { nativeInsets + iconWidth }
     static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
 
     static func make() -> NSStatusItem {
@@ -40,12 +42,46 @@ enum PulseMenuBar {
         width(attributed: labels.map { text($0) })
     }
     static func width(attributed labels: [NSAttributedString]) -> CGFloat {
-        let textWidth = ceil(labels.map { $0.size().width }.max() ?? 0)
-        return iconWidth + (textWidth > 0 ? gap + textWidth : 0) + side * 2
+        nativeWidth(labels, icon: iconWidth)
     }
     static func nativeWidth(_ labels: [NSAttributedString], icon: CGFloat = 0) -> CGFloat {
         let textWidth = ceil(labels.map { $0.size().width }.max() ?? 0)
-        return textWidth + nativeInsets + (icon > 0 ? icon + (textWidth > 0 ? gap : 0) : 0)
+        return contentWidth(text: textWidth, icon: icon) + nativeInsets
+    }
+
+    // One geometry calculation for template images, colored drawing and tests.
+    private static func contentWidth(text: CGFloat, icon: CGFloat) -> CGFloat {
+        icon + (icon > 0 && text > 0 ? gap : 0) + text
+    }
+    struct Layout {
+        let iconRect: NSRect?
+        let titleOrigin: NSPoint
+        let contentRect: NSRect
+    }
+    static func layout(in bounds: NSRect, iconSize: NSSize?, titleSize: NSSize,
+                       iconSlot: CGFloat, padding: CGFloat) -> Layout {
+        let tw = ceil(titleSize.width)
+        let usable = max(0, bounds.width - 2 * padding)
+        let total = contentWidth(text: tw, icon: iconSlot)
+        let start = bounds.minX + padding + max(0, (usable - total) / 2)
+        var iconRect: NSRect?
+        if let size = iconSize, size.width > 0, size.height > 0, iconSlot > 0 {
+            let scale = min(iconSlot / size.width, iconHeight / size.height)
+            let w = size.width * scale, h = size.height * scale
+            iconRect = NSRect(x: start + (iconSlot - w) / 2, y: bounds.midY - h / 2, width: w, height: h)
+        }
+        let titleX = start + iconSlot + (iconSlot > 0 && tw > 0 ? gap : 0)
+        return Layout(iconRect: iconRect,
+                      titleOrigin: NSPoint(x: titleX, y: floor(bounds.midY - titleSize.height / 2)),
+                      contentRect: NSRect(x: start, y: bounds.minY, width: total, height: bounds.height))
+    }
+    fileprivate static func draw(in bounds: NSRect, icon: NSImage?, title: NSAttributedString, padding: CGFloat) {
+        let geometry = layout(in: bounds, iconSize: icon?.size, titleSize: title.size(),
+                              iconSlot: icon == nil ? 0 : iconWidth, padding: padding)
+        if let icon = icon, let rect = geometry.iconRect {
+            icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+        }
+        if title.length > 0 { title.draw(at: geometry.titleOrigin) }
     }
     static func symbol(_ name: String, pointSize: CGFloat = 12) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -55,25 +91,9 @@ enum PulseMenuBar {
         image(icon: self.symbol(symbol), title: text(label), width: width)
     }
     static func image(icon: NSImage?, title: NSAttributedString, width: CGFloat) -> NSImage {
-        let measured = title.size()
-        let canvas = NSSize(width: width - side * 2, height: height)
-        let hasText = title.length > 0
-        let iconSpace = icon == nil ? 0 : iconWidth + (hasText ? gap : 0)
+        let canvas = NSSize(width: max(1, width - nativeInsets), height: height)
         let image = NSImage(size: canvas, flipped: false) { rect in
-            let content = iconSpace + ceil(measured.width)
-            let start = max(0, floor((rect.width - content) / 2))
-            if let icon = icon, icon.size.width > 0, icon.size.height > 0 {
-                let scale = min(iconWidth / icon.size.width, 14 / icon.size.height)
-                let w = icon.size.width * scale
-                let h = icon.size.height * scale
-                icon.draw(in: NSRect(x: start + (iconWidth - w) / 2,
-                                     y: (rect.height - h) / 2, width: w, height: h),
-                          from: .zero, operation: .sourceOver, fraction: 1)
-            }
-            if hasText {
-                title.draw(at: NSPoint(x: start + iconSpace,
-                                      y: floor((rect.height - measured.height) / 2)))
-            }
+            draw(in: rect, icon: icon, title: title, padding: 0)
             return true
         }
         image.isTemplate = true
@@ -97,7 +117,7 @@ enum PulseMenuBar {
         applyImage(item.button, image(icon: icon, title: title, width: w))
     }
     static func iconOnlyWidth(_ image: NSImage) -> CGFloat {
-        ceil(image.size.width) + 2 * side
+        nativeWidth([], icon: ceil(image.size.width))
     }
     static func applyIcon(_ item: NSStatusItem, symbol: String) {
         guard let icon = self.symbol(symbol, pointSize: 14) else { return }
@@ -107,6 +127,18 @@ enum PulseMenuBar {
     static func applyIcon(_ item: NSStatusItem, image: NSImage) {
         resize(item, width: iconOnlyWidth(image))
         applyImage(item.button, image)
+    }
+    // Overlay a status badge without reserving width; positioning follows the same inset.
+    static func attachBadge(_ badge: NSView, to item: NSStatusItem) {
+        guard let button = item.button else { return }
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(badge)
+        NSLayoutConstraint.activate([
+            badge.widthAnchor.constraint(equalToConstant: badgeSize),
+            badge.heightAnchor.constraint(equalToConstant: badgeSize),
+            badge.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -side),
+            badge.topAnchor.constraint(equalTo: button.topAnchor, constant: side)
+        ])
     }
     static func applyNativeTitle(_ item: NSStatusItem, _ title: NSAttributedString) {
         applyColored(item, icon: nil, title: title)
@@ -151,17 +183,6 @@ private final class PulseMenuContentView: NSView {
     }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let size = title.size()
-        let iconSpace = icon == nil ? 0 : PulseMenuBar.iconWidth + (title.length > 0 ? PulseMenuBar.gap : 0)
-        let start = max(0, floor((bounds.width - iconSpace - ceil(size.width)) / 2))
-        if let icon = icon, icon.size.width > 0, icon.size.height > 0 {
-            let scale = min(PulseMenuBar.iconWidth / icon.size.width, 14 / icon.size.height)
-            let w = icon.size.width * scale
-            let h = icon.size.height * scale
-            icon.draw(in: NSRect(x: start + (PulseMenuBar.iconWidth - w) / 2,
-                                 y: (bounds.height - h) / 2, width: w, height: h),
-                      from: .zero, operation: .sourceOver, fraction: 1)
-        }
-        title.draw(at: NSPoint(x: start + iconSpace, y: floor((bounds.height - size.height) / 2)))
+        PulseMenuBar.draw(in: bounds, icon: icon, title: title, padding: PulseMenuBar.side)
     }
 }
