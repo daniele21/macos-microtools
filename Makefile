@@ -118,11 +118,7 @@ refresh-runnerpulse:
 	@open -n "$(HOME)/.local/opt/RunnerPulse.app"
 
 test-runnerpulse: | bin
-	@# Prevent Xcode-only SwiftUI @State macros from breaking Command Line Tools builds.
-	@if grep -Eq '^[[:space:]]*@State([[:space:]]|\(|$)' tools/runnerpulse/runnerpulse.swift; then \
-		echo 'RunnerPulse compatibility check failed: @State requires SwiftUIMacros on newer macOS SDKs; use @Published + @ObservedObject.' >&2; \
-		exit 1; \
-	fi
+	@bash tools/shared/check-swiftui-clt.sh tools/runnerpulse/runnerpulse.swift
 	$(SWIFTC) -D RUNNERPULSE_TEST tools/runnerpulse/runnerpulse.swift tools/runnerpulse/tests/main.swift -o bin/runnerpulse-tests
 	./bin/runnerpulse-tests
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-runnerpulse; fi
@@ -348,11 +344,7 @@ refresh-pulsehub:
 	open "$(HOME)/Applications/PulseHub.app"
 
 test-pulsehub: | bin
-	@# Keep the entire launcher compatible with standalone Command Line Tools.
-	@if grep -nE '^[[:space:]]*@(State|Bindable|Observable)([[:space:]]|\(|$)' tools/pulsehub/*.swift; then \
-		echo 'PulseHub compatibility check failed: use Combine observation, not SDK-dependent SwiftUI macros.' >&2; \
-		exit 1; \
-	fi
+	@bash tools/shared/check-swiftui-clt.sh tools/pulsehub/*.swift
 	$(SWIFTC) tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/tests/main.swift -o bin/pulsehub-tests
 	./bin/pulsehub-tests
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-pulsehub && plutil -lint bin/PulseHub.app/Contents/Info.plist && codesign --verify --strict bin/PulseHub.app && test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/PulseHub.app/Contents/Info.plist)" = false; fi
