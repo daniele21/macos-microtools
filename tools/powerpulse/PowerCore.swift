@@ -56,6 +56,7 @@ struct PowerDay {
 final class PowerArchive {
     let directory: URL
     private(set) var days: [String: PowerDay] = [:]
+    private var daily: [String: [PowerSource: PowerAggregate]] = [:]
     private let formatter: DateFormatter
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -67,7 +68,8 @@ final class PowerArchive {
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyy-MM-dd"
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for day in lastDays(now: now) {
+        let recentDays = Set(lastDays(now: now, count: 2))
+        for day in lastDays(now: now, count: 30) {
             let path = file(day)
             guard FileManager.default.fileExists(atPath: path.path) else { continue }
             let data = try String(contentsOf: path, encoding: .utf8)
@@ -80,12 +82,13 @@ final class PowerArchive {
                     bucket.add(PowerReading(time: .distantPast, uptime: 0, session: UUID(), source: nil, watts: nil))
                 }
             }
-            days[day] = bucket
+            daily[day] = bucket.aggregates
+            if recentDays.contains(day) { days[day] = bucket }
         }
     }
     func dayKey(_ date: Date) -> String { formatter.string(from: date) }
-    func lastDays(now: Date) -> [String] {
-        (0..<7).compactMap { Calendar.current.date(byAdding: .day, value: -$0, to: now) }.map(dayKey)
+    func lastDays(now: Date, count: Int = 7) -> [String] {
+        (0..<count).compactMap { Calendar.current.date(byAdding: .day, value: -$0, to: now) }.map(dayKey)
     }
     private func file(_ day: String) -> URL { directory.appendingPathComponent(day + ".jsonl") }
     func append(_ sample: PowerReading) throws {
@@ -108,13 +111,67 @@ final class PowerArchive {
         }
         try handle.write(contentsOf: data)
         days[day, default: PowerDay()].add(sample)
-        let retained = Set(lastDays(now: sample.time))
-        days = days.filter { retained.contains($0.key) } // files remain available on disk
+        daily[day] = days[day]?.aggregates
+        let retained = Set(lastDays(now: sample.time, count: 2))
+        days = days.filter { retained.contains($0.key) }
+        let history = Set(lastDays(now: sample.time, count: 30))
+        daily = daily.filter { history.contains($0.key) } // raw files remain on disk
     }
-    func aggregate(day: String, source: PowerSource) -> PowerAggregate? { days[day]?.aggregates[source] }
+    func aggregate(day: String, source: PowerSource) -> PowerAggregate? { daily[day]?[source] }
     func recent(now: Date, seconds: TimeInterval, source: PowerSource) -> [(TimeInterval, Double?)] {
         days.values.flatMap { $0.samples }.filter { $0.time <= now && now.timeIntervalSince($0.time) <= seconds }
             .sorted { $0.time < $1.time }
             .map { ($0.time.timeIntervalSince1970, $0.source == source ? PowerReading.valid($0.watts) : nil) }
+    }
+}
+
+ 
+// Cost estimates always use the selected source and observed energy only.
+// A new tariff/calibration revalues all history; no claim of historical billing.
+struct PowerPricing {
+    static let defaultTariff = 0.30
+    static let defaultCalibration = 1.0
+    let tariff: Double
+    let calibration: Double
+    static func validTariff(_ n: Double) -> Bool { n.isFinite && n >= 0 && n <= 10 }
+    static func validCalibration(_ n: Double) -> Bool { n.isFinite && n > 0 && n <= 5 }
+    init(tariff: Double = defaultTariff, calibration: Double = defaultCalibration) {
+        self.tariff = Self.validTariff(tariff) ? tariff : Self.defaultTariff
+        self.calibration = Self.validCalibration(calibration) ? calibration : Self.defaultCalibration
+    }
+    func cost(wattHours: Double) -> Double { wattHours / 1000 * calibration * tariff }
+    func cost(_ aggregate: PowerAggregate?) -> Double? {
+        guard let a = aggregate, a.observedSeconds > 0 else { return nil }
+        return cost(wattHours: a.wattHours)
+    }
+    func projected(_ aggregate: PowerAggregate?, days: Int) -> Double? {
+        guard let watts = aggregate?.averageWatts, days > 0 else { return nil }
+        return cost(wattHours: watts * 24 * Double(days))
+    }
+    static func parse(_ text: String) -> Double? {
+        Double(text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: "."))
+    }
+}
+struct PowerCostDay {
+    let day: String
+    let aggregate: PowerAggregate?
+}
+struct PowerCostHistory {
+    let days: [PowerCostDay] // newest first, includes today
+    func aggregate(count: Int) -> PowerAggregate? {
+        var total = PowerAggregate()
+        for row in days.prefix(count) {
+            guard let a = row.aggregate, a.observedSeconds > 0 else { continue }
+            total.wattHours += a.wattHours
+            total.observedSeconds += a.observedSeconds
+        }
+        return total.observedSeconds > 0 ? total : nil
+    }
+}
+extension PowerArchive {
+    func costHistory(now: Date, source: PowerSource) -> PowerCostHistory {
+        PowerCostHistory(days: lastDays(now: now, count: 30).map {
+            PowerCostDay(day: $0, aggregate: aggregate(day: $0, source: source))
+        })
     }
 }
