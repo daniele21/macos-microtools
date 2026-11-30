@@ -769,6 +769,7 @@ private enum MenuBarGlyph {
 private final class KorgisMonitor: ObservableObject {
     @Published private(set) var snapshot: KorgisProcessSnapshot?
     @Published private(set) var history: [KorgisProcessSnapshot] = []
+    @Published private(set) var energy: KorgisEnergyWindow?
     private let queue = DispatchQueue(label: "llmpulse.korgis.process", qos: .utility)
     private var timer: Timer?
     private var inFlight = false
@@ -784,8 +785,12 @@ private final class KorgisMonitor: ObservableObject {
             PulseTelemetry.record("llmpulse-korgis", metrics: ["instances": sample.available ? Double(sample.roots) : nil,
                 "process_count": sample.available ? Double(sample.count) : nil, "cpu_percent_ps": sample.cpu,
                 "rss_bytes_sum": sample.rssBytes], state: sample.state, interval: 5, at: sample.time)
+            let since = sample.time.addingTimeInterval(-300)
+            let energy = KorgisEnergyCorrelation.calculate(power: PulseTelemetry.recent("powerpulse", since: since, now: sample.time),
+                process: PulseTelemetry.recent("llmpulse-korgis", since: since, now: sample.time))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                self.energy = energy
                 self.snapshot = sample
                 self.history.append(sample)
                 self.history.removeAll { sample.time.timeIntervalSince($0.time) > 3600 }
@@ -835,6 +840,16 @@ private struct KorgisMonitorView: View {
                         .frame(height: max(2, min(42, CGFloat((entry.element.cpu ?? 0) / 400 * 42))))
                 }
             }.frame(height: 44, alignment: .bottom)
+            Divider()
+            Text("Energia Mac · presenza Korgis · 5 min").font(.caption).foregroundColor(.secondary)
+            HStack {
+                metric("Energia osservata", monitor.energy.map { String(format: "%.3f Wh", $0.wattHours) } ?? "—")
+                Spacer()
+                metric("Costo stimato", monitor.energy?.cost.map { String(format: "%.5f €", $0) } ?? "—")
+            }
+            Text(monitor.energy.map { String(format: "%.0f s correlati · %@", $0.observedSeconds, $0.source) } ?? "In attesa di campioni PowerPulse e Korgis sovrapposti.")
+                .font(.caption2).foregroundColor(.secondary)
+            Text("Energia dell'intero Mac, non attribuita a Korgis.").font(.caption2).foregroundColor(.secondary)
             Text("CPU stimata da ps; RSS può contare pagine condivise più volte. Presenza del processo non equivale a inferenza attiva.")
                 .font(.caption2).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
