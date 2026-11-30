@@ -5,8 +5,7 @@ final class PowerSampler {
     private var smc: SMC?
     private var metadata: [PowerSource: KeyInfo] = [:]
     private var lastDiscovery = -Double.infinity
-    private assert(PowerPulse.menuLabel(9.5) == "9.5 W" && PowerPulse.menuLabel(1000) == "1000 W")
-let session = UUID()
+    private let session = UUID()
 
     func sample() -> PowerReading {
         let uptime = ProcessInfo.processInfo.systemUptime
@@ -198,6 +197,10 @@ final class PowerPulse: NSObject {
 }
 
 #if POWERPULSE_TEST
+assert(PowerPulse.menuLabel(9.5) == "9.5 W")
+assert(PowerPulse.menuLabel(99.9) == "99.9 W")
+assert(PowerPulse.menuLabel(1000) == "1000 W")
+assert(PowerPulse.menuLabel(nil) == "— W")
 let session = UUID()
 let now = Date()
 func reading(_ offset: Double, _ value: Double?, _ source: PowerSource? = .board, session id: UUID = session) -> PowerReading {
