@@ -1233,7 +1233,7 @@ final class PortPulseApp: NSObject, NSApplicationDelegate {
             // Do not tint the entire button; the 41-style count should always
             // adopt the menu bar's native readable foreground.
             button.contentTintColor = nil
-            button.title = " …"
+            button.title = "…"
             button.target = self
             button.action = #selector(toggle)
             button.toolTip = "PortPulse: TCP in ascolto"
@@ -1267,14 +1267,14 @@ final class PortPulseApp: NSObject, NSApplicationDelegate {
                     self.listeners = found
                     let added = self.diff.newNetworkListeners(found)
                     self.controller.render(found, newExposures: added, error: nil)
-                    self.statusItem.button?.title = " \(PortPulseSummary(found).total)"
+                    self.statusItem.button?.title = "\(PortPulseSummary(found).total)"
                     self.setIconState(found.contains(where: { $0.scope == .network })
                         ? .network : .normal)
                     self.statusItem.button?.toolTip =
                         "PortPulse · \(PortPulseSummary(found).total) porte TCP · \(PortPulseSummary(found).network) rete"
                 case .failure(let error):
                     self.controller.render(self.listeners, newExposures: [], error: error.localizedDescription)
-                    self.statusItem.button?.title = " !"
+                    self.statusItem.button?.title = "!"
                     self.setIconState(.error)
                     self.statusItem.button?.toolTip = "PortPulse: \(error.localizedDescription)"
                 }
