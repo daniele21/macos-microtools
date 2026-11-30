@@ -224,6 +224,20 @@ let reopened = try PowerArchive(directory: tmp, now: start)
 assert(abs(reopened.aggregate(day: reopened.dayKey(start), source: .board)!.wattHours - 0.05) < 0.00001)
 assert(reopened.recent(now: sampleB.time, seconds: 3600, source: .board).count == 2)
 _ = NSApplication.shared
+for (symbol, labels, oldWidth): (String, [String], CGFloat) in [
+    ("bolt", ["99.9 W", "1000 W", "— W", "9.5 W"], 85),
+    ("thermometer.medium", ["125°C", "9°C", "—"], 76),
+    ("server.rack", ["4/4", "—/4", "99+", ""], 70),
+    ("message", ["99+", "–", "0"], 56)
+] {
+    let width = PulseMenuGlyph.width(labels)
+    assert(width < oldWidth)
+    for label in labels {
+        assert(PulseMenuGlyph.iconWidth + PulseMenuGlyph.gap + ceil(PulseMenuGlyph.text(label).size().width) <= width - 2 * PulseMenuGlyph.side)
+        let glyph = PulseMenuGlyph.image(symbol: symbol, label: label, width: width)
+        assert(glyph.isTemplate && glyph.size.width == width - 2 * PulseMenuGlyph.side)
+    }
+}
 let probe = PowerDashboard(directory: tmp)
 probe.update(PowerPresentation(reading: sampleB, today: reopened.aggregate(day: reopened.dayKey(start), source: .board), recent: reopened.recent(now: sampleB.time, seconds: 3600, source: .board), history: "2026-01-01   0.05 Wh", error: nil))
 assert(abs(probe.view.fittingSize.width - 390) < 1)
