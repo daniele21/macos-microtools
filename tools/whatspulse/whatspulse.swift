@@ -364,7 +364,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
     private let controller = WhatsPulseViewController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item = PulseMenuBar.make()
+        item = PulseMenuBar.make(id: "whatspulse")
         if let button = item.button {
             PulseMenuBar.apply(item, symbol: "message", label: "–")
             button.toolTip = "WhatsPulse — WhatsApp Web"

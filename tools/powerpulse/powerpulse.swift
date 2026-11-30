@@ -247,7 +247,7 @@ final class PowerDashboard: NSViewController {
     }
 }
 final class PowerPulse: NSObject {
-    private let item = PulseMenuBar.make()
+    private let item = PulseMenuBar.make(id: "powerpulse")
     static func menuLabel(_ watts: Double?) -> String {
         guard let watts = watts else { return "— W" }
         return watts >= 99.95 ? String(format: "%.0f W", watts) : String(format: "%.1f W", watts)

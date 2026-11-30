@@ -1750,7 +1750,7 @@ private struct RunnerPulseDiagnosticsView: View {
 }
 
 final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
-    private let item = PulseMenuBar.make()
+    private let item = PulseMenuBar.make(id: "runnerpulse")
     private let popover = NSPopover()
     private let state = RunnerPulseState()
     private var subscriptions = Set<AnyCancellable>()

@@ -138,7 +138,7 @@ final class ThermalDashboard: NSViewController {
 }
 
 final class ThermalPulse: NSObject {
-    private let item = PulseMenuBar.make()
+    private let item = PulseMenuBar.make(id: "thermalpulse")
     private let popover = NSPopover()
     private let dashboard = ThermalDashboard()
     private let queue = DispatchQueue(label: "thermalpulse.smc", qos: .utility)

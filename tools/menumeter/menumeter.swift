@@ -1900,7 +1900,7 @@ final class DashboardViewController: NSViewController {
 // MARK: - MenuMeter Engine
 
 final class MenuMeter: NSObject, NSPopoverDelegate {
-    private let status = PulseMenuBar.make()
+    private let status = PulseMenuBar.make(id: "menumeter")
     private let popover = NSPopover()
     private let dashboard = DashboardViewController()
 

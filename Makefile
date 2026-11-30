@@ -1,6 +1,6 @@
 PREFIX ?= $(HOME)/.local/bin
 SWIFTC ?= swiftc
-PULSE_MENU_UI = tools/shared/PulseUI.swift
+PULSE_MENU_UI = tools/shared/PulseAppearance.swift tools/shared/PulseUI.swift
 SWIFTFLAGS = -O
 
 .PHONY: all build install clean uninstall install-terminalclip refresh-terminalclip uninstall-terminalclip test-terminalclip build-runnerpulse install-runnerpulse refresh-runnerpulse test-runnerpulse uninstall-runnerpulse install-runnerpulse-observer uninstall-runnerpulse-observer
@@ -325,7 +325,7 @@ status-llmpulse-login:
 # PulseHub: standalone desktop launcher, not a menu-bar status item.
 .PHONY: build-pulsehub install-pulsehub refresh-pulsehub test-pulsehub
 PULSEHUB_TARGET = $(shell uname -m)-apple-macosx13.0
-PULSEHUB_SOURCES = tools/shared/PulseTelemetry.swift tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/PulseBrand.swift tools/pulsehub/pulsehub.swift
+PULSEHUB_SOURCES = tools/shared/PulseAppearance.swift tools/pulsehub/AppearanceView.swift tools/shared/PulseTelemetry.swift tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/PulseBrand.swift tools/pulsehub/pulsehub.swift
 PULSEHUB_ASSETS = tools/pulsehub/assets/render-brand.swift tools/pulsehub/build-icon.sh
 
 bin/PulseHub.app/Contents/MacOS/PulseHub: $(PULSEHUB_SOURCES) $(PULSEHUB_ASSETS) tools/pulsehub/Info.plist | bin
@@ -557,3 +557,9 @@ test-menubar-contract:
 test-menubar-layout: | bin
 	$(SWIFTC) -parse-as-library -framework AppKit $(PULSE_MENU_UI) tools/shared/tests/menubar/LayoutTests.swift -o bin/menubar-layout-tests
 	./bin/menubar-layout-tests
+
+
+.PHONY: test-pulse-appearance
+test-pulse-appearance: | bin
+	$(SWIFTC) tools/shared/PulseAppearance.swift tools/shared/tests/appearance/main.swift -o bin/pulse-appearance-tests
+	./bin/pulse-appearance-tests

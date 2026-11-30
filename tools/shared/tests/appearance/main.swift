@@ -1,0 +1,43 @@
+import Foundation
+
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+let file = root.appendingPathComponent("appearance.json")
+defer { try? FileManager.default.removeItem(at: root) }
+let initial = try PulseAppearanceStore.load(from: file)
+precondition(initial == PulseAppearanceConfig())
+var config = initial
+config.preset = .softTint
+precondition(config.style("powerpulse").background == .tint)
+var style = config.style("powerpulse")
+style.symbol = "flame"
+style.iconColor = "AA00FF"
+style.textColor = "FFFFFF"
+style.backgroundColor = "123456"
+style.background = .solid
+style.shape = .pill
+style.mode = .both
+config.overrides["powerpulse"] = style
+config.overrides["llmpulse.codex"] = .init(mode: .icon)
+try PulseAppearanceStore.save(config, to: file)
+let reopened = try PulseAppearanceStore.load(from: file)
+precondition(reopened == config)
+precondition(reopened.style("powerpulse") == style)
+precondition(reopened.style("llmpulse.codex").mode == .icon)
+precondition(reopened.style("llmpulse.claude").background == .tint)
+config.preset = .minimal
+precondition(config.style("powerpulse") == style)
+config.overrides.removeValue(forKey: "powerpulse")
+precondition(config.style("powerpulse").mode == .icon)
+try PulseAppearanceStore.save(config, to: file)
+let updated = try PulseAppearanceStore.load(from: file)
+precondition(updated == config)
+precondition(PulseAppearanceStyle.rgb("GGGGGG") == nil)
+precondition(PulseAppearanceStyle.rgb("FFFFFF")?.0 == 1)
+precondition(PulseAppearanceItem.items(toolID: "llmpulse", name: "LLMPulse", symbol: "brain").count == 4)
+precondition(PulseAppearanceItem.items(toolID: "future", name: "Future", symbol: "app").first?.id == "future")
+try Data("bad json".utf8).write(to: file)
+do { _ = try PulseAppearanceStore.load(from: file); fatalError("Corruption accepted") } catch {}
+config.version = 2
+try PulseAppearanceStore.save(config, to: file)
+do { _ = try PulseAppearanceStore.load(from: file); fatalError("Unsupported version accepted") } catch {}
+print("Appearance local persistence, presets, overrides, validation and item identities passed")

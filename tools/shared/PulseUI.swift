@@ -26,9 +26,10 @@ enum PulseMenuBar {
     private static var initialWidth: CGFloat { nativeInsets + iconWidth }
     static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
 
-    static func make() -> NSStatusItem {
+    static func make(id: String? = nil) -> NSStatusItem {
         let item = NSStatusBar.system.statusItem(withLength: initialWidth)
         item.button?.alignment = .center
+        if let id = id { PulseAppearanceRuntime.shared.track(item, id: id) }
         return item
     }
     private static func resize(_ item: NSStatusItem, width: CGFloat) {
@@ -112,6 +113,9 @@ enum PulseMenuBar {
         apply(item, icon: self.symbol(symbol), title: text(label))
     }
     static func apply(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString) {
+        submit(item, content: .init(icon: icon, title: title, native: .template))
+    }
+    private static func applyTemplate(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString) {
         let w = icon == nil ? nativeWidth([title]) : width(attributed: [title])
         resize(item, width: w)
         applyImage(item.button, image(icon: icon, title: title, width: w))
@@ -119,14 +123,13 @@ enum PulseMenuBar {
     static func iconOnlyWidth(_ image: NSImage) -> CGFloat {
         nativeWidth([], icon: ceil(image.size.width))
     }
-    static func applyIcon(_ item: NSStatusItem, symbol: String) {
+    static func applyIcon(_ item: NSStatusItem, symbol: String, preserveSymbol: Bool = false) {
         guard let icon = self.symbol(symbol, pointSize: 14) else { return }
         icon.isTemplate = true
-        applyIcon(item, image: icon)
+        applyIcon(item, image: icon, preserveSymbol: preserveSymbol)
     }
-    static func applyIcon(_ item: NSStatusItem, image: NSImage) {
-        resize(item, width: iconOnlyWidth(image))
-        applyImage(item.button, image)
+    static func applyIcon(_ item: NSStatusItem, image: NSImage, preserveSymbol: Bool = false) {
+        submit(item, content: .init(icon: image, title: NSAttributedString(string: ""), native: .icon, preserveSymbol: preserveSymbol))
     }
     // Overlay a status badge without reserving width; positioning follows the same inset.
     static func attachBadge(_ badge: NSView, to item: NSStatusItem) {
@@ -141,17 +144,19 @@ enum PulseMenuBar {
         ])
     }
     static func applyNativeTitle(_ item: NSStatusItem, _ title: NSAttributedString) {
-        applyColored(item, icon: nil, title: title)
+        submit(item, content: .init(icon: nil, title: title, native: .colored))
     }
     static func applyMixed(_ item: NSStatusItem, icon: NSImage?, label: String) {
         if icon?.isTemplate == true {
             apply(item, icon: icon, title: text(label))
         } else {
             let title = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
-            applyColored(item, icon: icon, title: title)
+            submit(item, content: .init(icon: icon, title: title, native: .colored))
         }
     }
-    private static func applyColored(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString) {
+    private static func applyColored(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString,
+                                     style: PulseAppearanceStyle = .init(), tintOriginal: Bool = false,
+                                     accent: String? = nil) {
         resize(item, width: nativeWidth([title], icon: icon == nil ? 0 : iconWidth))
         guard let button = item.button else { return }
         button.title = ""
@@ -163,11 +168,64 @@ enum PulseMenuBar {
             view = PulseMenuContentView(frame: button.bounds)
             view.autoresizingMask = [.width, .height]
             view.setAccessibilityElement(false)
-            button.addSubview(view)
+            button.addSubview(view, positioned: .below, relativeTo: nil)
         }
         view.title = title
         view.icon = icon
+        view.style = style
+        view.tintOriginal = tintOriginal
+        view.accent = accent
         view.needsDisplay = true
+    }
+
+    fileprivate struct Content {
+        enum Native { case template, icon, colored }
+        let icon: NSImage?
+        let title: NSAttributedString
+        let native: Native
+        var preserveSymbol = false
+    }
+
+    private static func submit(_ item: NSStatusItem, content: Content) {
+        if !PulseAppearanceRuntime.shared.submit(item, content: content) {
+            render(item, content: content, id: nil, style: .init())
+        }
+    }
+
+    fileprivate static func render(_ item: NSStatusItem, content: Content, id: String?, style: PulseAppearanceStyle) {
+        if style == .init() {
+            switch content.native {
+            case .template: applyTemplate(item, icon: content.icon, title: content.title)
+            case .colored: applyColored(item, icon: content.icon, title: content.title)
+            case .icon:
+                if let icon = content.icon {
+                    resize(item, width: iconOnlyWidth(icon)); applyImage(item.button, icon)
+                }
+            }
+            return
+        }
+        let descriptor = id.map { PulseAppearanceItem.item($0) }
+        var icon = content.icon
+        var title = content.title
+        if !content.preserveSymbol, let name = style.symbol, let custom = symbol(name) { icon = custom }
+        switch style.mode {
+        case .native: break
+        case .icon:
+            if icon == nil { icon = symbol(descriptor?.symbol ?? "app") }
+            if icon != nil { title = NSAttributedString(string: "") }
+        case .value:
+            if title.length > 0 { icon = nil }
+        case .both:
+            if icon == nil { icon = symbol(descriptor?.symbol ?? "app") }
+        }
+        applyColored(item, icon: icon, title: title, style: style,
+                     tintOriginal: content.native == .template || icon?.isTemplate == true,
+                     accent: descriptor?.accent)
+    }
+
+    fileprivate static func color(_ hex: String?) -> NSColor? {
+        guard let (r, g, b) = PulseAppearanceStyle.rgb(hex) else { return nil }
+        return NSColor(srgbRed: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: 1)
     }
 }
 
@@ -176,6 +234,9 @@ enum PulseMenuBar {
 private final class PulseMenuContentView: NSView {
     var title = NSAttributedString(string: "")
     var icon: NSImage?
+    var style = PulseAppearanceStyle()
+    var tintOriginal = false
+    var accent: String?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -183,6 +244,86 @@ private final class PulseMenuContentView: NSView {
     }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        PulseMenuBar.draw(in: bounds, icon: icon, title: title, padding: PulseMenuBar.side)
+        let background = PulseMenuBar.color(style.backgroundColor ?? accent) ?? NSColor.controlAccentColor
+        var foreground = NSColor.labelColor
+        if style.background != .none {
+            // Keep the existing horizontal inset; the background does not add width.
+            let rect = NSRect(x: bounds.minX, y: bounds.midY - PulseMenuBar.height / 2,
+                              width: bounds.width, height: PulseMenuBar.height)
+            let radius = style.shape == .pill ? rect.height / 2 : 4
+            background.withAlphaComponent(style.background == .tint ? 0.22 : 1).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            if style.background == .solid, let rgb = background.usingColorSpace(.sRGB) {
+                func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+                let luminance = 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+                foreground = luminance > 0.179 ? .black : .white
+            }
+        }
+        let custom = style != .init()
+        let renderedTitle = NSMutableAttributedString(attributedString: title)
+        if title.length > 0, let color = PulseMenuBar.color(style.textColor) ??
+            ((custom && (tintOriginal || style.background == .solid)) ? foreground : nil) {
+            renderedTitle.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: title.length))
+        }
+        var renderedIcon = icon
+        if let source = icon, let color = PulseMenuBar.color(style.iconColor) ??
+            ((custom && (source.isTemplate || tintOriginal || style.background == .solid)) ? foreground : nil) {
+            let tinted = NSImage(size: source.size, flipped: false) { rect in
+                source.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+                color.setFill()
+                NSRectFillUsingOperation(rect, .sourceAtop)
+                return true
+            }
+            tinted.isTemplate = false
+            renderedIcon = tinted
+        }
+        PulseMenuBar.draw(in: bounds, icon: renderedIcon, title: renderedTitle, padding: PulseMenuBar.side)
+    }
+}
+
+// All callers are AppKit main-thread status-item owners. Keep the unstyled
+// payload so preference changes redraw even tools with no telemetry updates.
+private final class PulseAppearanceRuntime: NSObject {
+    static let shared = PulseAppearanceRuntime()
+    private final class Entry {
+        weak var item: NSStatusItem?
+        let id: String
+        var content: PulseMenuBar.Content?
+        init(_ item: NSStatusItem, id: String) { self.item = item; self.id = id }
+    }
+    private var entries: [ObjectIdentifier: Entry] = [:]
+    private var config = PulseAppearanceConfig()
+    private var timer: Timer?
+
+    func track(_ item: NSStatusItem, id: String) {
+        if timer == nil {
+            if let loaded = try? PulseAppearanceStore.load() { config = loaded }
+            DistributedNotificationCenter.default().addObserver(self, selector: #selector(changed(_:)),
+                name: PulseAppearanceStore.changed, object: nil, suspensionBehavior: .deliverImmediately)
+            // Reconcile after wake or a dropped/coalesced notification.
+            let poll = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.reload() }
+            RunLoop.main.add(poll, forMode: .common)
+            timer = poll
+        }
+        entries[ObjectIdentifier(item)] = Entry(item, id: id)
+    }
+    @objc private func changed(_ note: Notification) {
+        DispatchQueue.main.async { [weak self] in self?.reload() }
+    }
+    private func reload() {
+        guard let next = try? PulseAppearanceStore.load(), next != config else { return }
+        config = next
+        entries = entries.filter { $0.value.item != nil }
+        for entry in entries.values {
+            if let item = entry.item, let content = entry.content {
+                PulseMenuBar.render(item, content: content, id: entry.id, style: config.style(entry.id))
+            }
+        }
+    }
+    func submit(_ item: NSStatusItem, content: PulseMenuBar.Content) -> Bool {
+        guard let entry = entries[ObjectIdentifier(item)], entry.item === item else { return false }
+        entry.content = content
+        PulseMenuBar.render(item, content: content, id: entry.id, style: config.style(entry.id))
+        return true
     }
 }

@@ -116,7 +116,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     private let messages = URL(string: "https://www.linkedin.com/messaging/")!
     private let network = URL(string: "https://www.linkedin.com/mynetwork/")!
     private let defaults = UserDefaults.standard
-    private let statusItem = PulseMenuBar.make()
+    private let statusItem = PulseMenuBar.make(id: "linkedinpulse")
     private let popover = NSPopover()
     private let dot = BadgeDot(frame: NSRect(x: 0, y: 0, width: 7, height: 7))
     private let info = NSTextField(labelWithString: "Connecting…")
