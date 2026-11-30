@@ -22,3 +22,7 @@ Do not create NSStatusItems directly or assign arbitrary item lengths.
 
 Run `make test-menubar-contract` to check the contract. CI discovers and
 builds the menu tools on macOS. PulseHub is a desktop launcher.
+
+## Single source of geometry
+
+All width calculations use the same content-width function; template and colored rendering share the same layout/draw routine. LinkedIn's notification badge also inherits the shared inset via attachBadge. Icon-only items use the intrinsic image width plus the common insets; icon-plus-label items use the common icon slot. AppKit's own outer menu spacing and transparent pixels within custom icons are outside the contract. No per-tool padding constants are permitted. Run `make test-menubar-layout` on macOS to validate geometry and real status-item widths for all presentation modes.

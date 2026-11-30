@@ -8,9 +8,14 @@ while IFS= read -r path; do files+=("$path"); done < <(git ls-files 'tools/*.swi
 failed=0
 ids=()
 for path in "${files[@]}"; do
-    [[ "$path" == "$shared" ]] && continue
-    if grep -nE '\.statusItem[[:space:]]*\(|PulseMenuBar\.(resize|applyImage|makeIcon)[[:space:]]*\(|PulseMenuBar\.make[[:space:]]*\([[:space:]]*[^[:space:])]|(status|statusItem|item)\.length[[:space:]]*=' "$path"; then
+    # Shared implementation and its native tests are not independent menu tools.
+    [[ "$path" == "$shared" || "$path" == tools/shared/tests/* ]] && continue
+    if grep -nE '\.statusItem[[:space:]]*\(|PulseMenuBar\.(resize|applyImage|makeIcon)[[:space:]]*\(|PulseMenuBar\.make[[:space:]]*\([[:space:]]*[^[:space:])]|(status|statusItem|item|korgisItem)\.length[[:space:]]*=[^=]' "$path"; then
         echo "ERROR: $path bypasses the shared menu-bar width policy." >&2
+        failed=1
+    fi
+    if grep -nE '(statusItem|status|item|korgisItem)\??\.button\??\.(title|attributedTitle|image|imagePosition|imageScaling|alignment)[[:space:]]*=[^=]' "$path"; then
+        echo "ERROR: $path sets status content outside the shared renderer." >&2
         failed=1
     fi
     if grep -qE 'PulseMenuBar\.make[[:space:]]*\(' "$path"; then
