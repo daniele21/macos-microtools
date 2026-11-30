@@ -10,7 +10,7 @@ all: build
 bin:
 	mkdir -p bin
 
-bin/menumeter-combined.swift: tools/shared/PulseTelemetry.swift tools/shared/PulseGPU.swift tools/shared/PulseUI.swift tools/menumeter/menumeter.swift | bin
+bin/menumeter-combined.swift: tools/shared/PulseTelemetry.swift tools/shared/PulseGPU.swift $(PULSE_MENU_UI) tools/menumeter/menumeter.swift | bin
 	cat $^ > $@
 
 bin/menumeter: bin/menumeter-combined.swift | bin
@@ -456,7 +456,7 @@ status-whatspulse-login:
 
 # ThermalPulse is independently installable via the standard PulseHub contract.
 .PHONY: build-thermalpulse test-thermalpulse install-thermalpulse refresh-thermalpulse uninstall-thermalpulse enable-thermalpulse-login disable-thermalpulse-login status-thermalpulse-login
-THERMALPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/thermalpulse/thermalpulse.swift
+THERMALPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/shared/AppleSMC.swift $(PULSE_MENU_UI) tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/thermalpulse/thermalpulse.swift
 
 bin/thermalpulse-combined.swift: $(THERMALPULSE_SOURCES) | bin
 	cat $^ > $@
@@ -501,7 +501,7 @@ uninstall-thermalpulse: disable-thermalpulse-login
 
 # PowerPulse is independently installable via the standard PulseHub contract.
 .PHONY: build-powerpulse test-powerpulse install-powerpulse refresh-powerpulse uninstall-powerpulse enable-powerpulse-login disable-powerpulse-login status-powerpulse-login
-POWERPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/powerpulse/PowerCore.swift tools/powerpulse/powerpulse.swift
+POWERPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/shared/AppleSMC.swift $(PULSE_MENU_UI) tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/powerpulse/PowerCore.swift tools/powerpulse/powerpulse.swift
 
 bin/powerpulse-combined.swift: $(POWERPULSE_SOURCES) | bin
 	cat $^ > $@
@@ -552,3 +552,8 @@ test-pulse-telemetry: | bin
 .PHONY: test-menubar-contract
 test-menubar-contract:
 	bash tools/shared/check-menubar-contract.sh
+
+.PHONY: test-menubar-layout
+test-menubar-layout: | bin
+	$(SWIFTC) -parse-as-library -framework AppKit $(PULSE_MENU_UI) tools/shared/tests/menubar/LayoutTests.swift -o bin/menubar-layout-tests
+	./bin/menubar-layout-tests
