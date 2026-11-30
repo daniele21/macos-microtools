@@ -915,7 +915,9 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             popover.close(); openedProvider = nil; openedKorgis = false
             if same { return }
         }
-        popover.contentViewController = NSHostingController(rootView: KorgisMonitorView(monitor: korgis))
+        let controller = NSHostingController(rootView: KorgisMonitorView(monitor: korgis))
+        popover.contentViewController = controller
+        popover.contentSize = NSSize(width: 310, height: max(360, controller.view.fittingSize.height))
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         openedKorgis = true
     }
@@ -963,6 +965,7 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             if same { return }
         }
         openedKorgis = false
+        popover.contentSize = NSSize(width: 364, height: 420)
         popover.contentViewController = NSHostingController(
             rootView: LLMPulsePopover(store: store, provider: provider,
                                        navigation: LLMPulsePopoverNavigation())
