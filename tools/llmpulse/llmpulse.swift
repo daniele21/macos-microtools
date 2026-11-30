@@ -781,19 +781,23 @@ private final class KorgisMonitor: ObservableObject {
     private func tick() {
         guard !inFlight else { return }; inFlight = true
         queue.async { [weak self] in
-            let sample = KorgisProcessCore.sample()
+            var sample = KorgisProcessCore.sample()
+            sample.gpuSystemPercent = GPUReader.snapshot().compactMap { $0.utilization }.max()
+            sample.physicalRAMBytes = Double(ProcessInfo.processInfo.physicalMemory)
+            let current = sample
             PulseTelemetry.record("llmpulse-korgis", metrics: ["instances": sample.available ? Double(sample.roots) : nil,
                 "process_count": sample.available ? Double(sample.count) : nil, "cpu_percent_ps": sample.cpu,
-                "rss_bytes_sum": sample.rssBytes], state: sample.state, interval: 5, at: sample.time)
+                "rss_bytes_sum": sample.rssBytes, "ram_rss_percent_of_physical": sample.ramPercent,
+                "gpu_system_percent": sample.gpuSystemPercent], state: sample.state, interval: 0, at: sample.time)
             let since = sample.time.addingTimeInterval(-300)
             let energy = KorgisEnergyCorrelation.calculate(power: PulseTelemetry.recent("powerpulse", since: since, now: sample.time),
                 process: PulseTelemetry.recent("llmpulse-korgis", since: since, now: sample.time))
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.energy = energy
-                self.snapshot = sample
-                self.history.append(sample)
-                self.history.removeAll { sample.time.timeIntervalSince($0.time) > 3600 }
+                self.snapshot = current
+                self.history.append(current)
+                self.history.removeAll { current.time.timeIntervalSince($0.time) > 3600 }
                 self.inFlight = false; self.didUpdate?()
             }
         }
@@ -822,24 +826,30 @@ private struct KorgisMonitorView: View {
                 Text(state).font(.caption).foregroundColor(.secondary)
             }
             Divider()
-            HStack {
-                metric("CPU · somma ps", sample?.cpu.map { String(format: "%.1f%%", $0) } ?? "—")
-                Spacer()
-                metric("RSS · somma", sample?.rssBytes.map { String(format: "%.2f GB", $0 / 1e9) } ?? "—")
+            VStack(spacing: 10) {
+                resourceRow("CPU", scope: "Korgis · processi", symbol: "cpu", tint: .blue,
+                            value: sample?.cpu.map { String(format: "%.1f%%", $0) } ?? "—",
+                            fraction: sample?.cpu.map { $0 / (100 * Double(max(1, ProcessInfo.processInfo.activeProcessorCount))) },
+                            series: monitor.history.suffix(60).map { $0.cpu },
+                            ceiling: 100 * Double(max(1, ProcessInfo.processInfo.activeProcessorCount)))
+                Divider()
+                resourceRow("GPU", scope: "Intero Mac · IOKit", symbol: "gpu", tint: .purple,
+                            value: sample?.gpuSystemPercent.map { String(format: "%.1f%%", $0) } ?? "—",
+                            fraction: sample?.gpuSystemPercent.map { $0 / 100 },
+                            series: monitor.history.suffix(60).map { $0.gpuSystemPercent }, ceiling: 100)
+                Divider()
+                resourceRow("RAM", scope: sample?.ramPercent.map { String(format: "Korgis · RSS %.1f%%", $0) } ?? "Korgis · RSS",
+                            symbol: "memorychip", tint: .teal,
+                            value: sample?.rssBytes.map { String(format: "%.2f GB", $0 / 1e9) } ?? "—",
+                            fraction: sample?.ramPercent.map { $0 / 100 },
+                            series: monitor.history.suffix(60).map { $0.ramPercent }, ceiling: 100)
             }
+            Text("Grafici · ultimi 5 min di campioni").font(.caption2).foregroundColor(.secondary)
             HStack {
-                metric("Istanze", sample.flatMap { $0.available ? String($0.roots) : nil } ?? "—")
+                Text(sample.flatMap { $0.available ? "\($0.roots) istanze · \($0.count) processi" : nil } ?? "Processi non disponibili")
+                    .font(.caption).foregroundColor(.secondary)
                 Spacer()
-                metric("Processi", sample.flatMap { $0.available ? String($0.count) : nil } ?? "—")
             }
-            Divider()
-            Text("Ultimi 5 min · CPU").font(.caption).foregroundColor(.secondary)
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(Array(monitor.history.suffix(60).enumerated()), id: \.offset) { entry in
-                    Rectangle().fill(entry.element.cpu == nil ? Color.secondary.opacity(0.2) : Color.teal)
-                        .frame(height: max(2, min(42, CGFloat((entry.element.cpu ?? 0) / 400 * 42))))
-                }
-            }.frame(height: 44, alignment: .bottom)
             Divider()
             Text("Energia Mac · presenza Korgis · 5 min").font(.caption).foregroundColor(.secondary)
             HStack {
@@ -850,12 +860,42 @@ private struct KorgisMonitorView: View {
             Text(monitor.energy.map { String(format: "%.0f s correlati · %@", $0.observedSeconds, $0.source) } ?? "In attesa di campioni PowerPulse e Korgis sovrapposti.")
                 .font(.caption2).foregroundColor(.secondary)
             Text("Energia dell'intero Mac, non attribuita a Korgis.").font(.caption2).foregroundColor(.secondary)
-            Text("CPU stimata da ps; RSS può contare pagine condivise più volte. Presenza del processo non equivale a inferenza attiva.")
+            Text("CPU: somma dei core logici. RAM: RSS, può includere pagine condivise. GPU globale, non attribuibile a Korgis. Presenza non equivale a inferenza attiva.")
                 .font(.caption2).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             Button("Apri archivio telemetria") { NSWorkspace.shared.open(PulseTelemetry.directory) }
                 .buttonStyle(.borderless)
         }.padding(14).frame(width: 310)
+    }
+    private func resourceRow(_ label: String, scope: String, symbol: String, tint: Color,
+                             value: String, fraction: Double?, series: [Double?], ceiling: Double) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).foregroundColor(tint).frame(width: 17)
+                Text(label).font(.system(size: 12, weight: .semibold))
+                Text(scope).font(.caption2).foregroundColor(.secondary)
+                Spacer(minLength: 4)
+                Text(value).font(.system(size: 16, weight: .semibold, design: .monospaced))
+            }
+            HStack(spacing: 8) {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.14))
+                        if let fraction = fraction {
+                            Capsule().fill(tint).frame(width: proxy.size.width * CGFloat(max(0, min(1, fraction))))
+                        }
+                    }
+                }.frame(height: 5)
+                HStack(alignment: .bottom, spacing: 1) {
+                    ForEach(Array(series.enumerated()), id: \.offset) { entry in
+                        Rectangle().fill(entry.element == nil ? Color.clear : tint.opacity(0.8))
+                            .frame(width: 1, height: max(1, min(18, CGFloat((entry.element ?? 0) / max(1, ceiling) * 18))))
+                    }
+                }.frame(width: 120, height: 18, alignment: .trailing)
+                .accessibilityLabel("Storico " + label)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
     private func metric(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
