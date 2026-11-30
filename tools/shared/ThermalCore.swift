@@ -128,6 +128,10 @@ final class ThermalHistoryView: NSView {
     var end: TimeInterval = 0 { didSet { needsDisplay = true } }
     var ceiling: Double = 125 { didSet { needsDisplay = true } }
     var tint: NSColor = .systemOrange
+    var secondarySamples: [(TimeInterval, Double?)] = [] { didSet { needsDisplay = true } }
+    var secondaryTint: NSColor = .systemPurple
+    var windowSeconds: TimeInterval = 300 { didSet { needsDisplay = true } }
+    var maximumGap: TimeInterval = 30
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         let w = bounds.width, h = bounds.height
@@ -138,22 +142,26 @@ final class ThermalHistoryView: NSView {
             grid.move(to: NSPoint(x: 0, y: y)); grid.line(to: NSPoint(x: w, y: y))
         }
         NSColor.quaternaryLabelColor.setStroke(); grid.lineWidth = 0.5; grid.stroke()
+        func render(_ series: [(TimeInterval, Double?)], _ color: NSColor) {
         let path = NSBezierPath()
         var previous: TimeInterval?
         var points: [NSPoint] = []
-        for (time, value) in samples {
-            guard time >= end - 300, time <= end, let value = value, value.isFinite,
+        for (time, value) in series {
+            guard time >= end - windowSeconds, time <= end, let value = value, value.isFinite,
                   value >= 0, value <= ceiling else { previous = nil; continue }
-            let point = NSPoint(x: CGFloat((time - end + 300) / 300) * (w - 4) + 2,
+            let point = NSPoint(x: CGFloat((time - end + windowSeconds) / windowSeconds) * (w - 4) + 2,
                                 y: CGFloat(value / ceiling) * (h - 4) + 2)
-            if let prev = previous, time - prev <= 30 { path.line(to: point) }
+            if let prev = previous, time - prev <= maximumGap { path.line(to: point) }
             else { path.move(to: point) }
             previous = time
             points.append(point)
         }
-        tint.setStroke(); path.lineWidth = 1.5; path.lineJoinStyle = .round; path.stroke()
-        tint.setFill()
+        color.setStroke(); path.lineWidth = 1.5; path.lineJoinStyle = .round; path.stroke()
+        color.setFill()
         for p in points { NSBezierPath(ovalIn: NSRect(x: p.x-1, y: p.y-1, width: 2, height: 2)).fill() }
+        }
+        render(samples, tint)
+        render(secondarySamples, secondaryTint)
     }
 }
 

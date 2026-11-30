@@ -444,7 +444,7 @@ status-whatspulse-login:
 
 # ThermalPulse is independently installable via the standard PulseHub contract.
 .PHONY: build-thermalpulse test-thermalpulse install-thermalpulse refresh-thermalpulse uninstall-thermalpulse enable-thermalpulse-login disable-thermalpulse-login status-thermalpulse-login
-THERMALPULSE_SOURCES = tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/ThermalCore.swift tools/thermalpulse/thermalpulse.swift
+THERMALPULSE_SOURCES = tools/shared/AppleSMC.swift tools/shared/PulseUI.swift tools/shared/PulsePanel.swift tools/shared/ThermalCore.swift tools/thermalpulse/thermalpulse.swift
 
 bin/thermalpulse-combined.swift: $(THERMALPULSE_SOURCES) | bin
 	cat $^ > $@

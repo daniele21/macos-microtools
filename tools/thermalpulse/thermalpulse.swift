@@ -1,72 +1,119 @@
 import AppKit
 
 final class ThermalDashboard: NSViewController {
-    private let cpu = NSTextField(labelWithString: "CPU —")
-    private let gpu = NSTextField(labelWithString: "GPU —")
+    private let cpu = PulseMetricTile(title: "CPU", symbol: "cpu", tint: PulseUI.cpu)
+    private let gpu = PulseMetricTile(title: "GPU", symbol: "square.stack.3d.up", tint: PulseUI.gpu)
     private let state = NSTextField(labelWithString: "Rilevamento…")
-    private let fans = NSTextField(wrappingLabelWithString: "Ventole —")
+    private let fans = NSTextField(labelWithString: "—")
+    private let fanContext = NSTextField(labelWithString: "Velocità attuale")
     private let details = NSTextField(wrappingLabelWithString: "")
     private let stats = NSTextField(wrappingLabelWithString: "")
-    private let chartCPU = ThermalHistoryView()
-    private let chartGPU = ThermalHistoryView()
+    private let chart = ThermalHistoryView()
     private let chartFan = ThermalHistoryView()
-    private let disclosure = NSButton(checkboxWithTitle: "Dettagli sensori e ventole", target: nil, action: nil)
+    private let disclosure = NSButton(title: "Dettagli sensori e ventole  ›", target: nil, action: nil)
     private let advanced = NSStackView()
     private var history: [(TimeInterval, ThermalSnapshot)] = []
+    private var expanded = false
+    private(set) var metricRow = NSStackView()
+    private(set) var contentStack = NSStackView()
     var onResize: (() -> Void)?
 
     override func loadView() {
         let root = NSView()
         let title = NSTextField(labelWithString: "ThermalPulse")
         title.font = .systemFont(ofSize: 17, weight: .semibold)
-        for label in [cpu, gpu] { label.font = .monospacedDigitSystemFont(ofSize: 21, weight: .semibold) }
-        cpu.textColor = PulseUI.cpu; gpu.textColor = PulseUI.gpu
-        let metrics = NSStackView(views: [cpu, gpu])
-        metrics.orientation = .horizontal; metrics.distribution = .fillEqually
+        let settings = NSButton(title: "⋯", target: self, action: #selector(settingsClicked(_:)))
+        settings.bezelStyle = .recessed
+        settings.toolTip = "Opzioni"
+        let header = PulsePanel.row([title, PulsePanel.spacer(), settings])
         state.font = .systemFont(ofSize: 12, weight: .medium)
-        fans.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        for label in [details, stats] { label.font = .systemFont(ofSize: 11); label.textColor = .secondaryLabelColor }
-        let trend = NSTextField(labelWithString: "Ultimi 5 min · CPU / GPU")
-        trend.font = .systemFont(ofSize: 12, weight: .semibold)
-        chartCPU.tint = PulseUI.cpu; chartGPU.tint = PulseUI.gpu; chartFan.tint = .systemTeal
-        for chart in [chartCPU, chartGPU, chartFan] {
-            chart.translatesAutoresizingMaskIntoConstraints = false
-            chart.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        state.alignment = .left
+        metricRow = PulsePanel.row([cpu, gpu])
+        metricRow.distribution = .fillEqually
+        cpu.widthAnchor.constraint(equalTo: gpu.widthAnchor).isActive = true
+        for tile in [cpu, gpu] { tile.heightAnchor.constraint(equalToConstant: 84).isActive = true }
+        let fanTitle = NSTextField(labelWithString: "Ventole")
+        fanTitle.font = .systemFont(ofSize: 12, weight: .semibold)
+        let fanIcon = NSImageView(image: NSImage(systemSymbolName: "fan", accessibilityDescription: "Ventole") ?? NSImage())
+        fanIcon.contentTintColor = .secondaryLabelColor
+        fanIcon.translatesAutoresizingMaskIntoConstraints = false
+        fanIcon.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        fanIcon.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        fans.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
+        fans.alignment = .right
+        fans.lineBreakMode = .byTruncatingTail
+        fanContext.font = .systemFont(ofSize: 10)
+        fanContext.textColor = .secondaryLabelColor
+        fanContext.alignment = .left
+        let fanText = PulsePanel.column([fanTitle, fanContext], spacing: 3)
+        let fanRow = PulsePanel.row([fanIcon, fanText, PulsePanel.spacer(), fans])
+        let fanCard = PulsePanel.inset(fanRow, padding: 10)
+
+        let trend = NSTextField(labelWithString: "Andamento termico")
+        trend.font = .systemFont(ofSize: 13, weight: .semibold)
+        let interval = NSTextField(labelWithString: "5 min")
+        interval.font = .systemFont(ofSize: 11)
+        interval.textColor = .secondaryLabelColor
+        let trendHeader = PulsePanel.row([trend, PulsePanel.spacer(), interval])
+        chart.tint = PulseUI.cpu; chart.secondaryTint = PulseUI.gpu
+        chartFan.tint = .systemTeal
+        for (c, h) in [(chart, CGFloat(88)), (chartFan, CGFloat(52))] {
+            c.translatesAutoresizingMaskIntoConstraints = false
+            c.heightAnchor.constraint(equalToConstant: h).isActive = true
         }
-        chartCPU.toolTip = "CPU · 0–125 °C"; chartGPU.toolTip = "GPU · 0–125 °C"
-        advanced.orientation = .vertical; advanced.alignment = .width; advanced.spacing = PulseUI.spacing
-        for v in [details, stats, chartFan] { advanced.addArrangedSubview(v) }
+        let scale = NSTextField(labelWithString: "0–125 °C · 5 min fa → adesso")
+        scale.font = .systemFont(ofSize: 10)
+        scale.textColor = .secondaryLabelColor
+        scale.alignment = .left
+        let legend = PulsePanel.row([PulsePanel.legend("CPU", tint: PulseUI.cpu), PulsePanel.legend("GPU", tint: PulseUI.gpu), PulsePanel.spacer()])
+        let chartCard = PulsePanel.inset(PulsePanel.column([trendHeader, chart, scale, legend], spacing: 5), padding: 10)
+        for label in [details, stats] {
+            label.font = .systemFont(ofSize: 11); label.textColor = .secondaryLabelColor
+            label.alignment = .left; label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        let fanChartTitle = NSTextField(labelWithString: "Andamento ventola più veloce · RPM")
+        fanChartTitle.font = .systemFont(ofSize: 11, weight: .medium)
+        advanced.orientation = .vertical; advanced.alignment = .leading; advanced.spacing = PulseUI.spacing
+        for v in [details, stats, fanChartTitle, chartFan] {
+            advanced.addArrangedSubview(v)
+            v.leadingAnchor.constraint(equalTo: advanced.leadingAnchor).isActive = true
+            v.trailingAnchor.constraint(equalTo: advanced.trailingAnchor).isActive = true
+        }
         advanced.isHidden = true
         disclosure.target = self; disclosure.action = #selector(toggleDetails)
-        let quit = NSButton(title: "Esci", target: self, action: #selector(quitClicked))
-        quit.bezelStyle = .recessed
-        let stack = NSStackView(views: [title, state, metrics, fans, trend, chartCPU, chartGPU, disclosure, advanced, quit])
-        stack.orientation = .vertical; stack.alignment = .width; stack.spacing = PulseUI.spacing
-        root.addSubview(stack); stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            root.widthAnchor.constraint(equalToConstant: 370),
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 16),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16)
-        ])
+        disclosure.bezelStyle = .recessed
+        let discloseRow = PulsePanel.row([disclosure, PulsePanel.spacer()])
+        contentStack = PulsePanel.column([header, state, metricRow, fanCard, chartCard, discloseRow, advanced], spacing: 12)
+        PulsePanel.pin(contentStack, in: root, width: 390, padding: 16)
         view = root
     }
 
-    @objc private func toggleDetails() {
-        advanced.isHidden = disclosure.state != .on
+    @objc func toggleDetails() {
+        expanded.toggle()
+        advanced.isHidden = !expanded
+        disclosure.title = expanded ? "Nascondi dettagli  ⌄" : "Dettagli sensori e ventole  ›"
         onResize?()
+    }
+    @objc private func settingsClicked(_ sender: NSButton) {
+        let menu = NSMenu()
+        let quit = NSMenuItem(title: "Esci da ThermalPulse", action: #selector(quitClicked), keyEquivalent: "")
+        quit.target = self; menu.addItem(quit)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
     }
     @objc private func quitClicked() { NSApp.terminate(nil) }
 
     func update(_ sample: ThermalSnapshot, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         _ = view
         history.append((now, sample)); history.removeAll { $0.0 < now - 300 }
-        cpu.stringValue = "CPU " + ThermalSnapshot.temperature(sample.cpu)
-        gpu.stringValue = "GPU " + ThermalSnapshot.temperature(sample.gpu)
+        cpu.setValue(ThermalSnapshot.temperature(sample.cpu))
+        gpu.setValue(ThermalSnapshot.temperature(sample.gpu))
         let thermal = thermalStatus()
-        state.stringValue = "Stato termico: " + thermal.text; state.textColor = thermal.color
-        fans.stringValue = sample.cooling
+        state.stringValue = "Stato termico · " + thermal.text; state.textColor = thermal.color
+        fans.stringValue = sample.fanCount == 0 ? "—" : ThermalSnapshot.speed(sample.fans.compactMap { $0.rpm }.max())
+        if sample.fanCount == 0 { fanContext.stringValue = "Mac senza ventole" }
+        else if let fan = sample.fans.filter({ $0.rpm != nil }).max(by: { ($0.rpm ?? 0) < ($1.rpm ?? 0) }), let percent = fan.percent {
+            fanContext.stringValue = String(format: "%.0f%% del massimo · %d ventole", percent, sample.fanCount ?? sample.fans.count)
+        } else { fanContext.stringValue = sample.fans.contains { $0.rpm != nil } ? "Velocità massima rilevata" : "Lettura non disponibile" }
         let fanDetails = sample.fans.map { fan in
             "Ventola \(fan.index + 1): \(ThermalSnapshot.speed(fan.rpm)) · min \(ThermalSnapshot.speed(fan.minimum)) · max \(ThermalSnapshot.speed(fan.maximum)) · margine \(ThermalSnapshot.speed(fan.headroom)) · range \(fan.rangePercent.map { String(format: "%.0f%%", $0) } ?? "—")"
         }
@@ -76,12 +123,12 @@ final class ThermalDashboard: NSViewController {
             return name + String(format: " %.0f / %.0f / %.0f", lo, values.reduce(0, +) / Double(values.count), hi)
         }
         let rpms = history.map { ($0.0, $0.1.fans.compactMap { $0.rpm }.max()) }
-        chartCPU.samples = history.map { ($0.0, $0.1.cpu) }
-        chartGPU.samples = history.map { ($0.0, $0.1.gpu) }
+        chart.samples = history.map { ($0.0, $0.1.cpu) }
+        chart.secondarySamples = history.map { ($0.0, $0.1.gpu) }
         chartFan.samples = rpms
         chartFan.ceiling = max(1, rpms.compactMap { $0.1 }.max() ?? 0, history.flatMap { $0.1.fans.compactMap { $0.maximum } }.max() ?? 0)
         chartFan.toolTip = "Ventola max · 0–\(Int(chartFan.ceiling)) RPM"
-        for chart in [chartCPU, chartGPU, chartFan] { chart.end = now }
+        for c in [chart, chartFan] { c.end = now }
         stats.stringValue = "Min / media campioni / max (5 min)\n" + [
             summary("CPU °C", history.compactMap { $0.1.cpu }),
             summary("GPU °C", history.compactMap { $0.1.gpu }),
@@ -162,7 +209,20 @@ assert(ThermalSnapshot().cooling == "Ventole —")
 _ = NSApplication.shared
 let probe = ThermalDashboard()
 probe.update(ThermalSnapshot(cpu: 64, gpu: 71, cpuCount: 2, gpuCount: 1, fanCount: 1, fans: [ThermalFan(index: 0, rpm: 1200, maximum: 4800)]))
-assert(probe.view.fittingSize.width == 370)
+let probeWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 390, height: probe.view.fittingSize.height), styleMask: [.titled], backing: .buffered, defer: false)
+probeWindow.contentView = probe.view
+probe.view.layoutSubtreeIfNeeded()
+assert(abs(probe.view.fittingSize.width - 390) < 1)
+assert(probe.metricRow.frame.width > 345)
+let tiles = probe.metricRow.arrangedSubviews
+assert(tiles.count == 2 && tiles.allSatisfy { $0.frame.width > 160 })
+assert(abs(tiles[0].frame.width - tiles[1].frame.width) < 1)
+assert(abs(probe.metricRow.frame.minX - probe.contentStack.bounds.minX) < 1)
+let collapsed = probe.view.fittingSize.height
+probe.toggleDetails()
+probe.view.layoutSubtreeIfNeeded()
+assert(probe.view.fittingSize.height > collapsed)
+probe.toggleDetails()
 print("ThermalPulse sampler and native dashboard smoke tests passed")
 #else
 let app = NSApplication.shared
