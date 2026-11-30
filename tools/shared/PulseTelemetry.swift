@@ -12,6 +12,7 @@ struct PulseTelemetryRecord: Codable {
     let source: String
     let metrics: [String: Double]
     let state: String?
+    var session: String? = nil
 }
 enum PulseTelemetry {
     static let directory = FileManager.default.homeDirectoryForCurrentUser
@@ -19,16 +20,15 @@ enum PulseTelemetry {
     private static let queue = DispatchQueue(label: "pulse.telemetry.writer", qos: .utility)
     private static var last: [String: TimeInterval] = [:]
     private static var lastState: [String: String] = [:]
-    private static var cleaned: [String: String] = [:]
     static func record(_ source: String, metrics: [String: Double?], state: String? = nil,
-                       interval: TimeInterval = 15, at: Date = Date()) {
+                       interval: TimeInterval = 15, at: Date = Date(), session: String? = nil) {
         let values = metrics.compactMapValues { $0.flatMap { $0.isFinite ? $0 : nil } }
         let uptime = ProcessInfo.processInfo.systemUptime
         queue.async {
             let status = state ?? ""
             if lastState[source] == status, let previous = last[source], uptime - previous < interval { return }
             do {
-                try append(PulseTelemetryRecord(schema: 1, timestamp: at, source: source, metrics: values, state: state))
+                try append(PulseTelemetryRecord(schema: 1, timestamp: at, source: source, metrics: values, state: state, session: session))
                 last[source] = uptime; lastState[source] = status
             } catch {
                 // A failed write must never block or terminate a monitor.
@@ -51,25 +51,46 @@ enum PulseTelemetry {
         let url = folder.appendingPathComponent(day + ".jsonl")
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601; encoder.outputFormatting = [.sortedKeys]
         var data = try encoder.encode(record); data.append(10)
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        let fd = open(url.path, O_RDWR | O_CREAT | O_APPEND, 0o600)
         guard fd >= 0 else { throw POSIXError(.EIO) }
         defer { close(fd) }
         guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(.EIO) }
         defer { flock(fd, LOCK_UN) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
-        try handle.write(contentsOf: data)
-        // Retain 30 UTC days of central samples, not the existing tool archives.
-        // Only remove files with our exact date-based naming convention.
-        let key = folder.path
-        if cleaned[key] != day {
-            let cutoff = formatter.string(from: record.timestamp.addingTimeInterval(-29 * 86400))
-            for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
-                let name = file.deletingPathExtension().lastPathComponent
-                if file.pathExtension == "jsonl", name.count == 10, formatter.date(from: name) != nil, name < cutoff {
-                    try? FileManager.default.removeItem(at: file)
-                }
-            }
-            cleaned[key] = day
+        // Separate an incomplete line left by a crash; later readers skip it.
+        let end = try handle.seekToEnd()
+        if end > 0 {
+            try handle.seek(toOffset: end - 1)
+            if try handle.read(upToCount: 1) != Data([10]) { try handle.write(contentsOf: Data([10])) }
         }
+        try handle.write(contentsOf: data)
+        // Do not delete the user's historical telemetry automatically.
+    }
+    static func recent(_ source: String, since: Date, now: Date = Date(), root: URL = directory) -> [PulseTelemetryRecord] {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0); formatter.dateFormat = "yyyy-MM-dd"
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        let days = Set([formatter.string(from: since), formatter.string(from: now)])
+        var records: [PulseTelemetryRecord] = []
+        for day in days {
+            let url = root.appendingPathComponent(source).appendingPathComponent(day + ".jsonl")
+            guard let handle = try? FileHandle(forReadingFrom: url) else { continue }
+            defer { try? handle.close() }
+            do {
+                let end = try handle.seekToEnd()
+                let offset = end > 262144 ? end - 262144 : 0
+                try handle.seek(toOffset: offset)
+                guard let data = try handle.readToEnd() else { continue }
+                var lines = data.split(separator: 10)
+                if offset > 0, !lines.isEmpty { lines.removeFirst() }
+                for line in lines {
+                    if let event = try? decoder.decode(PulseTelemetryRecord.self, from: Data(line)),
+                       event.schema == 1, event.source == source, event.timestamp >= since, event.timestamp <= now {
+                        records.append(event)
+                    }
+                }
+            } catch {}
+        }
+        return records.sorted { $0.timestamp < $1.timestamp }
     }
 }
