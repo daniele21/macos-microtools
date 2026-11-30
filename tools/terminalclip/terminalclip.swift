@@ -219,7 +219,7 @@ private final class OpaqueClipPanel: NSView {
 }
 
 final class TerminalClipApp: NSObject {
-    private let status = PulseMenuBar.makeIcon()
+    private let status = PulseMenuBar.make()
     private let popover = NSPopover()
     private var hotkey: EventHotKeyRef?
     private var hotkeyHandler: EventHandlerRef?
@@ -232,7 +232,7 @@ final class TerminalClipApp: NSObject {
     override init() {
         super.init()
         let button = status.button
-        PulseMenuBar.applyIcon(button, symbol: "terminal")
+        PulseMenuBar.applyIcon(status, symbol: "terminal")
         button?.setAccessibilityLabel("TerminalClip")
         button?.toolTip = "TerminalClip · ⌘⌥C per copiare l'output"
         button?.target = self
@@ -536,11 +536,11 @@ final class TerminalClipApp: NSObject {
         feedbackSequence += 1
         let sequence = feedbackSequence
         info.stringValue = message
-        PulseMenuBar.applyIcon(status.button, symbol: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+        PulseMenuBar.applyIcon(status, symbol: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
         status.button?.setAccessibilityLabel(message)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self = self, self.feedbackSequence == sequence else { return }
-            PulseMenuBar.applyIcon(self.status.button, symbol: "terminal")
+            PulseMenuBar.applyIcon(self.status, symbol: "terminal")
             self.status.button?.setAccessibilityLabel("TerminalClip")
         }
     }
