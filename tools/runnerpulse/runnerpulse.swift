@@ -1748,7 +1748,7 @@ private struct RunnerPulseDiagnosticsView: View {
 }
 
 final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
-    // Stable footprint prevents other menu bar items from shifting on every update.
+    // Initial width; the shared renderer fits the current label.
     private static let menuWidth = PulseMenuBar.width(["4/4", "—/4", "99+"])
     private let item = PulseMenuBar.make(width: RunnerPulseAppDelegate.menuWidth)
     private let popover = NSPopover()
