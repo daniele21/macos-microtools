@@ -14,6 +14,12 @@ struct KorgisProcessSnapshot {
     let cpu: Double?
     let rssBytes: Double?
     let available: Bool
+    var gpuSystemPercent: Double? = nil
+    var physicalRAMBytes: Double? = nil
+    var ramPercent: Double? {
+        guard let rssBytes, let physicalRAMBytes, physicalRAMBytes.isFinite, physicalRAMBytes > 0 else { return nil }
+        return rssBytes / physicalRAMBytes * 100
+    }
     var state: String {
         if !available { return "unavailable" }
         if roots == 0 { return "offline" }
