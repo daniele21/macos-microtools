@@ -218,6 +218,7 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
                 let next = UnreadSignal.count(title: value?["title"] as? String ?? "", ready: value?["ready"] as? Bool ?? false)
                 let notify = UnreadSignal.shouldNotify(previous: self.unread, current: next, panelVisible: self.panelVisible())
                 self.unread = next
+                PulseTelemetry.record("whatspulse", metrics: ["unread_indicator": next.map(Double.init)], state: next == nil ? "unavailable" : "observed", interval: 15)
                 self.onUnread?(next)
                 if notify && self.notificationsEnabled { self.postNotification() }
             }
