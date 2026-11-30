@@ -365,7 +365,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = PulseMenuBar.make(width: Self.menuWidth)
         if let button = item.button {
-            PulseMenuBar.apply(button, symbol: "message", label: "–", width: Self.menuWidth)
+            PulseMenuBar.apply(item, symbol: "message", label: "–")
             button.toolTip = "WhatsPulse — WhatsApp Web"
             button.target = self
             button.action = #selector(toggle)
@@ -374,8 +374,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
         popover.animates = false
         UNUserNotificationCenter.current().delegate = self
         controller.onUnread = { [weak self] count in
-            guard let button = self?.item.button else { return }
-            PulseMenuBar.apply(button, symbol: "message", label: UnreadSignal.badge(count), width: Self.menuWidth)
+            guard let self = self, let button = self.item.button else { return }
+            PulseMenuBar.apply(self.item, symbol: "message", label: UnreadSignal.badge(count))
             button.toolTip = count.map { "WhatsPulse — unread indicator: \($0)" } ?? "WhatsPulse — unread status unavailable"
             button.setAccessibilityLabel(button.toolTip ?? "WhatsPulse")
         }
