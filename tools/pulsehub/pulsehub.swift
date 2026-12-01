@@ -610,6 +610,15 @@ final class HubApp: NSObject, NSApplicationDelegate {
         let delegate = HubApp()
         app.delegate = delegate
         app.setActivationPolicy(.regular)
+        // Use the bundled brand explicitly even if Dock/LaunchServices cached
+        // a generic icon during a local rebuild.
+        if let url = Bundle.main.url(forResource: "PulseHub", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url), icon.isValid {
+            app.applicationIconImage = icon
+        } else if let url = Bundle.main.url(forResource: "PulseHubMark", withExtension: "png"),
+                  let icon = NSImage(contentsOf: url), icon.isValid {
+            app.applicationIconImage = icon
+        }
         withExtendedLifetime(delegate) { app.run() }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
