@@ -20,6 +20,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make test-menubar-contract
-      - run: make test-menubar-layout
+      - run: make test-menubar-layout test-pulse-appearance
       - run: bash tools/shared/check-menubar-contract.sh --build
       - run: bin/LLMPulse.app/Contents/MacOS/LLMPulse --test-menu-layout

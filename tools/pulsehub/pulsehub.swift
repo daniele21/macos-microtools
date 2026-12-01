@@ -171,6 +171,7 @@ final class ToolManager {
 }
 
 final class HubModel: ObservableObject {
+    let appearance = PulseAppearanceEditorModel()
     @Published var root: URL
     @Published var statuses: [String: ToolStatus] = [:]
     @Published var ledPolicy: String?
@@ -369,6 +370,11 @@ struct HubView: View {
         HStack(spacing: 0) {
             sidebar
             Divider()
+            if model.filter == "Appearance" {
+                PulseAppearanceView(tools: model.catalog, model: model.appearance)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(PulseBrand.canvas(dark))
+            } else {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 HStack(spacing: 12) {
@@ -397,6 +403,7 @@ struct HubView: View {
                 footer
             }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(PulseBrand.canvas(dark))
+            }
         }.frame(minWidth: 850, minHeight: 610)
             .tint(PulseBrand.action(dark))
             .accentColor(PulseBrand.action(dark))
@@ -426,6 +433,16 @@ struct HubView: View {
                     }.buttonStyle(.plain)
                 }
             }
+            Text("SETTINGS").font(.system(size: 11, weight: .semibold)).tracking(1.2).foregroundColor(.secondary)
+            Button { model.filter = "Appearance" } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "paintpalette").frame(width: 18)
+                    Text("Appearance"); Spacer()
+                }.font(.system(size: 13, weight: model.filter == "Appearance" ? .semibold : .regular))
+                    .foregroundColor(model.filter == "Appearance" ? PulseBrand.action(dark) : PulseBrand.ink(dark))
+                    .padding(10).background(model.filter == "Appearance" ? PulseBrand.blue.opacity(dark ? 0.18 : 0.10) : Color.clear)
+                    .cornerRadius(8).contentShape(Rectangle())
+            }.buttonStyle(.plain)
             Spacer()
             VStack(alignment: .leading, spacing: 10) {
                 Label("SOURCE · MAIN", systemImage: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold)).foregroundColor(.secondary)

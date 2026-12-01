@@ -1192,7 +1192,7 @@ private enum PortPulseStatusIcon {
 }
 
 final class PortPulseApp: NSObject, NSApplicationDelegate {
-    private let statusItem = PulseMenuBar.make()
+    private let statusItem = PulseMenuBar.make(id: "portpulse")
     private let popover = NSPopover()
     private let controller = PortPulseViewController()
     private let queue = DispatchQueue(label: "com.daniele.portpulse.scan", qos: .utility)

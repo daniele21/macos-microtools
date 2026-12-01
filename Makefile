@@ -1,6 +1,6 @@
 PREFIX ?= $(HOME)/.local/bin
 SWIFTC ?= swiftc
-PULSE_MENU_UI = tools/shared/PulseUI.swift
+PULSE_MENU_UI = tools/shared/PulseAppearance.swift tools/shared/PulseUI.swift
 SWIFTFLAGS = -O
 
 .PHONY: all build install clean uninstall install-terminalclip refresh-terminalclip uninstall-terminalclip test-terminalclip build-runnerpulse install-runnerpulse refresh-runnerpulse test-runnerpulse uninstall-runnerpulse install-runnerpulse-observer uninstall-runnerpulse-observer
@@ -118,11 +118,7 @@ refresh-runnerpulse:
 	@open -n "$(HOME)/.local/opt/RunnerPulse.app"
 
 test-runnerpulse: | bin
-	@# Prevent Xcode-only SwiftUI @State macros from breaking Command Line Tools builds.
-	@if grep -Eq '^[[:space:]]*@State([[:space:]]|\(|$)' tools/runnerpulse/runnerpulse.swift; then \
-		echo 'RunnerPulse compatibility check failed: @State requires SwiftUIMacros on newer macOS SDKs; use @Published + @ObservedObject.' >&2; \
-		exit 1; \
-	fi
+	@bash tools/shared/check-swiftui-clt.sh tools/runnerpulse/runnerpulse.swift
 	$(SWIFTC) -D RUNNERPULSE_TEST tools/runnerpulse/runnerpulse.swift tools/runnerpulse/tests/main.swift -o bin/runnerpulse-tests
 	./bin/runnerpulse-tests
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-runnerpulse; fi
@@ -325,7 +321,7 @@ status-llmpulse-login:
 # PulseHub: standalone desktop launcher, not a menu-bar status item.
 .PHONY: build-pulsehub install-pulsehub refresh-pulsehub test-pulsehub
 PULSEHUB_TARGET = $(shell uname -m)-apple-macosx13.0
-PULSEHUB_SOURCES = tools/shared/PulseTelemetry.swift tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/PulseBrand.swift tools/pulsehub/pulsehub.swift
+PULSEHUB_SOURCES = $(PULSE_MENU_UI) tools/pulsehub/AppearanceView.swift tools/shared/PulseTelemetry.swift tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/PulseBrand.swift tools/pulsehub/pulsehub.swift
 PULSEHUB_ASSETS = tools/pulsehub/assets/render-brand.swift tools/pulsehub/build-icon.sh
 
 bin/PulseHub.app/Contents/MacOS/PulseHub: $(PULSEHUB_SOURCES) $(PULSEHUB_ASSETS) tools/pulsehub/Info.plist | bin
@@ -348,6 +344,7 @@ refresh-pulsehub:
 	open "$(HOME)/Applications/PulseHub.app"
 
 test-pulsehub: | bin
+	@bash tools/shared/check-swiftui-clt.sh tools/pulsehub/*.swift
 	$(SWIFTC) tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/tests/main.swift -o bin/pulsehub-tests
 	./bin/pulsehub-tests
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-pulsehub && plutil -lint bin/PulseHub.app/Contents/Info.plist && codesign --verify --strict bin/PulseHub.app && test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/PulseHub.app/Contents/Info.plist)" = false; fi
@@ -557,3 +554,9 @@ test-menubar-contract:
 test-menubar-layout: | bin
 	$(SWIFTC) -parse-as-library -framework AppKit $(PULSE_MENU_UI) tools/shared/tests/menubar/LayoutTests.swift -o bin/menubar-layout-tests
 	./bin/menubar-layout-tests
+
+
+.PHONY: test-pulse-appearance
+test-pulse-appearance: | bin
+	$(SWIFTC) tools/shared/PulseAppearance.swift tools/shared/tests/appearance/main.swift -o bin/pulse-appearance-tests
+	./bin/pulse-appearance-tests

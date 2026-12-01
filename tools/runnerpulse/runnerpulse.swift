@@ -1750,7 +1750,7 @@ private struct RunnerPulseDiagnosticsView: View {
 }
 
 final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
-    private let item = PulseMenuBar.make()
+    private let item = PulseMenuBar.make(id: "runnerpulse")
     private let popover = NSPopover()
     private let state = RunnerPulseState()
     private var subscriptions = Set<AnyCancellable>()
@@ -1785,7 +1785,7 @@ final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
             let live = state.localSnapshots.filter { $0.isFresh() }
             let active = live.filter { $0.isRunning }.count
             let counts = RunnerPulseLocalPolicy.overview(live)
-            PulseMenuBar.apply(item, symbol: "server.rack", label: "\(counts.running)/4")
+            PulseMenuBar.apply(item, symbol: "server.rack", label: "\(counts.running)/4", metric: Double(counts.running))
             button.contentTintColor = counts.other > 0 ? .systemOrange : nil
             button.toolTip = "RunnerPulse locale · \(counts.running) attivi, \(counts.idle) disponibili, \(counts.other) da verificare"
         } else if !state.configured {
@@ -1796,7 +1796,7 @@ final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
                 : "RunnerPulse · monitor locale non disponibile"
         } else {
             let label = snapshot.running.isEmpty ? "" : (snapshot.running.count > 99 ? "99+" : String(snapshot.running.count))
-            PulseMenuBar.apply(item, symbol: "server.rack", label: label)
+            PulseMenuBar.apply(item, symbol: "server.rack", label: label, metric: Double(snapshot.running.count))
             button.contentTintColor = state.hasStaleLocalTelemetry ||
                 snapshot.offlineCount > 0 || !snapshot.errors.isEmpty ? .systemOrange : nil
             button.toolTip = state.hasStaleLocalTelemetry

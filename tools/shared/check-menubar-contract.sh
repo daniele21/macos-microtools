@@ -3,14 +3,15 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 shared=tools/shared/PulseUI.swift
+appearance=tools/shared/PulseAppearance.swift
 files=()
 while IFS= read -r path; do files+=("$path"); done < <(git ls-files 'tools/*.swift')
 failed=0
 ids=()
 for path in "${files[@]}"; do
     # Shared implementation and its native tests are not independent menu tools.
-    [[ "$path" == "$shared" || "$path" == tools/shared/tests/* ]] && continue
-    if grep -nE '\.statusItem[[:space:]]*\(|PulseMenuBar\.(resize|applyImage|makeIcon)[[:space:]]*\(|PulseMenuBar\.make[[:space:]]*\([[:space:]]*[^[:space:])]|(status|statusItem|item|korgisItem)\.length[[:space:]]*=[^=]' "$path"; then
+    [[ "$path" == "$shared" || "$path" == "$appearance" || "$path" == tools/shared/tests/* ]] && continue
+    if grep -nE '\.statusItem[[:space:]]*\(|PulseMenuBar\.(resize|applyImage|makeIcon)[[:space:]]*\(|(status|statusItem|item|korgisItem)\.length[[:space:]]*=[^=]' "$path"; then
         echo "ERROR: $path bypasses the shared menu-bar width policy." >&2
         failed=1
     fi
@@ -19,6 +20,10 @@ for path in "${files[@]}"; do
         failed=1
     fi
     if grep -qE 'PulseMenuBar\.make[[:space:]]*\(' "$path"; then
+        if grep -nE 'PulseMenuBar\.make[[:space:]]*\(' "$path" | grep -vE 'PulseMenuBar\.make\(id: "|let menuContractItem = PulseMenuBar\.make\(\)' ; then
+            echo "ERROR: $path creates a production item without an appearance ID." >&2
+            failed=1
+        fi
         if ! grep -qE 'PulseMenuBar\.apply(Icon|Mixed|NativeTitle)?[[:space:]]*\(' "$path"; then
             echo "ERROR: $path creates a menu item but does not use a content-fitting renderer." >&2
             failed=1
@@ -37,7 +42,7 @@ for id in "${ids[@]}"; do
     if ! plan="$(make -n -B "$target" 2>&1)"; then
         echo "ERROR: $target has no usable build recipe" >&2; failed=1; continue
     fi
-    if ! grep -Fq "$shared" <<< "$plan"; then
+    if ! grep -Fq "$shared" <<< "$plan" || ! grep -Fq "$appearance" <<< "$plan"; then
         echo "ERROR: $target does not compile $shared" >&2; failed=1
     fi
 done

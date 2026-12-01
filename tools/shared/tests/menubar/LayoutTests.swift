@@ -43,6 +43,49 @@ struct PulseMenuLayoutTests {
         PulseMenuBar.attachBadge(badge, to: item)
         precondition(item.length == width)
         precondition(badge.superview === item.button)
-        print("Shared menu layout: template, colored, icon-only and badge tests passed")
+        let payload = PulseMenuBar.Content(icon: PulseMenuBar.symbol("bolt"), title: PulseMenuBar.text("0"), native: .template, metric: 20, unread: true)
+        let custom = PulseAppearanceStyle(symbol: "flame", iconColor: "FFFFFF", textColor: "FFFFFF",
+                                          backgroundColor: "123456", background: .solid, shape: .pill)
+        PulseMenuBar.render(item, content: payload, id: "powerpulse", style: custom)
+        precondition(item.length == width)
+        precondition(item.button?.image == nil)
+        precondition(badge.superview === item.button)
+        var iconOnly = custom
+        iconOnly.mode = .icon
+        PulseMenuBar.render(item, content: payload, id: "powerpulse", style: iconOnly)
+        precondition(item.length == PulseMenuBar.nativeInsets + PulseMenuBar.iconWidth)
+        var valueOnly = custom
+        valueOnly.mode = .value
+        PulseMenuBar.render(item, content: payload, id: "powerpulse", style: valueOnly)
+        precondition(item.length == textOnlyWidth)
+        PulseMenuBar.render(item, content: payload, id: "powerpulse", style: .init())
+        precondition(item.length == width && item.button?.image?.isTemplate == true)
+        precondition(badge.superview === item.button)
+        let original = PulseMenuBar.text("1000 W")
+        let small = PulseMenuBar.scaledTitle(original, percent: 75)
+        let large = PulseMenuBar.scaledTitle(original, percent: 125)
+        precondition(small.size().width < original.size().width && large.size().width > original.size().width)
+        let sizedPayload = PulseMenuBar.Content(icon: PulseMenuBar.symbol("bolt"), title: original, native: .template)
+        for style in [PulseAppearanceStyle(), custom] {
+            var widths: [CGFloat] = []
+            for percent in [75, 100, 125] {
+                PulseMenuBar.render(item, content: sizedPayload, id: "powerpulse", style: style, percent: percent)
+                let title = PulseMenuBar.scaledTitle(original, percent: percent)
+                let slot = PulseMenuBar.scaledIconWidth(percent)
+                precondition(item.length == PulseMenuBar.nativeWidth([title], icon: slot))
+                let bounds = NSRect(x: 0, y: 0, width: item.length, height: PulseMenuBar.scaledHeight(percent))
+                let geometry = PulseMenuBar.layout(in: bounds, iconSize: size, titleSize: title.size(), iconSlot: slot, padding: inset, percent: percent)
+                precondition(geometry.contentRect.minX == inset && geometry.contentRect.maxX == item.length - inset)
+                precondition(badge.superview === item.button)
+                widths.append(item.length)
+            }
+            precondition(widths[0] < widths[1] && widths[1] < widths[2])
+        }
+        let iconPayload = PulseMenuBar.Content(icon: icon, title: NSAttributedString(string: ""), native: .icon)
+        PulseMenuBar.render(item, content: iconPayload, id: "displaypulse", style: .init(), percent: 75)
+        let smallIcon = item.length
+        PulseMenuBar.render(item, content: iconPayload, id: "displaypulse", style: .init(), percent: 125)
+        precondition(smallIcon < PulseMenuBar.iconOnlyWidth(icon) && item.length > PulseMenuBar.iconOnlyWidth(icon))
+        print("Shared menu layout: native, colored, custom styles, scaling, icon-only, value-only and badge tests passed")
     }
 }

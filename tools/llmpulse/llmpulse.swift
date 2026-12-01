@@ -903,7 +903,7 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // StatusBar inserts new items to the left: create in reverse order.
         for provider in LLMProvider.allCases.reversed() {
-            let item = PulseMenuBar.make()
+            let item = PulseMenuBar.make(id: "llmpulse.\(provider.rawValue)")
             item.isVisible = store.isVisible(provider)
             guard let button = item.button else { continue }
             button.tag = LLMProvider.allCases.firstIndex(of: provider) ?? 0
@@ -917,7 +917,7 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
         store.didUpdate = { [weak self] in self?.renderStatusItems() }
         renderStatusItems()
         store.start()
-        let item = PulseMenuBar.make()
+        let item = PulseMenuBar.make(id: "llmpulse.korgis")
         korgisItem = item
         PulseMenuBar.applyIcon(item, symbol: "cpu")
         item.button?.target = self; item.button?.action = #selector(toggleKorgis(_:))
@@ -957,9 +957,9 @@ private final class LLMPulseDelegate: NSObject, NSApplicationDelegate {
             let labels = QuotaPresentation.menuLabels(
                 fiveHour: window, weekly: weekly,
                 showRemaining: store.showRemaining, density: store.menuDensity)
-            let renderKey = store.menuDensity.rawValue + ":" + labels.text
-            if renderedKeys[provider] != renderKey || button.image == nil {
-                PulseMenuBar.apply(item, icon: MenuBarGlyph.symbol(provider), title: MenuBarGlyph.attributed(labels))
+            let renderKey = store.menuDensity.rawValue + ":" + labels.text + ":" + String(describing: window?.usedPercent)
+            if renderedKeys[provider] != renderKey {
+                PulseMenuBar.apply(item, icon: MenuBarGlyph.symbol(provider), title: MenuBarGlyph.attributed(labels), metric: window?.usedPercent)
                 renderedKeys[provider] = renderKey
             }
             button.toolTip = QuotaPresentation.menuTooltip(

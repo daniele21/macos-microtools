@@ -425,7 +425,7 @@ private final class BrightnessController: NSViewController {
 }
 
 private final class DisplayPulseApp: NSObject, NSApplicationDelegate {
-    private let item = PulseMenuBar.make()
+    private let item = PulseMenuBar.make(id: "displaypulse")
     private let popover = NSPopover()
     private let controller = BrightnessController()
 
