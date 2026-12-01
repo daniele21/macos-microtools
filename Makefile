@@ -340,6 +340,11 @@ build-pulsehub: bin/PulseHub.app/Contents/MacOS/PulseHub
 install-pulsehub: build-pulsehub
 	mkdir -p "$(HOME)/Applications"
 	ditto bin/PulseHub.app "$(HOME)/Applications/PulseHub.app"
+	@test -s "$(HOME)/Applications/PulseHub.app/Contents/Resources/PulseHub.icns"
+	@test -s "$(HOME)/Applications/PulseHub.app/Contents/Resources/PulseHubMark.png"
+	codesign --verify --strict "$(HOME)/Applications/PulseHub.app"
+	@register="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"; \
+		if [ -x "$$register" ]; then "$$register" -f "$(HOME)/Applications/PulseHub.app" || echo "Warning: LaunchServices registration failed"; fi
 
 refresh-pulsehub:
 	$(MAKE) -B build-pulsehub
