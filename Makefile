@@ -3,6 +3,13 @@ SWIFTC ?= swiftc
 PULSE_MENU_UI = tools/shared/PulseAppearance.swift tools/shared/PulseUI.swift
 SWIFTFLAGS = -O
 
+# Never inherit the Swift toolchain's default OS target: it can exceed the host OS.
+# Keep portable unit tests runnable on Linux, while all Darwin builds share one target.
+HOST_OS := $(shell uname -s)
+MACOS_ARCH := $(shell uname -m)
+MACOS_MIN_VERSION := 13.0
+MACOS_TARGET_FLAGS = $(if $(filter Darwin,$(HOST_OS)),-target $(MACOS_ARCH)-apple-macosx$(MACOS_MIN_VERSION))
+
 .PHONY: all build install clean uninstall install-terminalclip refresh-terminalclip uninstall-terminalclip test-terminalclip build-runnerpulse install-runnerpulse refresh-runnerpulse test-runnerpulse uninstall-runnerpulse install-runnerpulse-observer uninstall-runnerpulse-observer
 
 all: build
@@ -13,16 +20,16 @@ bin:
 bin/menumeter-combined.swift: tools/shared/PulseTelemetry.swift tools/shared/PulseGPU.swift $(PULSE_MENU_UI) tools/menumeter/menumeter.swift | bin
 	cat $^ > $@
 
-bin/menumeter: bin/menumeter-combined.swift | bin
-	$(SWIFTC) $(SWIFTFLAGS) -framework AppKit -framework IOKit bin/menumeter-combined.swift -o bin/menumeter
+bin/menumeter: bin/menumeter-combined.swift Makefile | bin
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) $(SWIFTFLAGS) -framework AppKit -framework IOKit bin/menumeter-combined.swift -o bin/menumeter
 
 .PHONY: build-menumeter test-menumeter refresh-menumeter
 
 build-menumeter: bin/menumeter
 
 test-menumeter: bin/menumeter-combined.swift | bin
-	$(SWIFTC) -typecheck -framework AppKit -framework IOKit bin/menumeter-combined.swift
-	$(SWIFTC) -D MENUMETER_TEST -framework AppKit -framework IOKit bin/menumeter-combined.swift -o bin/menumeter-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -typecheck -framework AppKit -framework IOKit bin/menumeter-combined.swift
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -D MENUMETER_TEST -framework AppKit -framework IOKit bin/menumeter-combined.swift -o bin/menumeter-tests
 	./bin/menumeter-tests
 
 # Rebuild and restart only MenuMeter, without reinstalling unrelated utilities.
@@ -39,9 +46,9 @@ refresh-menumeter:
 bin/terminalclip-combined.swift: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/terminalclip/terminalclip.swift | bin
 	cat $^ > $@
 
-bin/TerminalClip.app/Contents/MacOS/TerminalClip: bin/terminalclip-combined.swift tools/terminalclip/Info.plist | bin
+bin/TerminalClip.app/Contents/MacOS/TerminalClip: bin/terminalclip-combined.swift tools/terminalclip/Info.plist Makefile | bin
 	mkdir -p bin/TerminalClip.app/Contents/MacOS
-	$(SWIFTC) $(SWIFTFLAGS) -framework AppKit -framework ApplicationServices -framework Carbon bin/terminalclip-combined.swift -o bin/TerminalClip.app/Contents/MacOS/TerminalClip
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) $(SWIFTFLAGS) -framework AppKit -framework ApplicationServices -framework Carbon bin/terminalclip-combined.swift -o bin/TerminalClip.app/Contents/MacOS/TerminalClip
 	cp tools/terminalclip/Info.plist bin/TerminalClip.app/Contents/Info.plist
 	-codesign --force --sign - bin/TerminalClip.app
 
@@ -65,9 +72,9 @@ refresh-terminalclip:
 	@echo "  The redesigned popover shows v0.2 beside the title."
 
 test-terminalclip: | bin
-	$(SWIFTC) -D TERMINALCLIP_TEST tools/terminalclip/terminalclip.swift tools/terminalclip/tests/main.swift -o bin/terminalclip-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -D TERMINALCLIP_TEST tools/terminalclip/terminalclip.swift tools/terminalclip/tests/main.swift -o bin/terminalclip-tests
 	./bin/terminalclip-tests
-	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) bin/terminalclip-combined.swift && $(SWIFTC) -typecheck -framework AppKit -framework ApplicationServices -framework Carbon bin/terminalclip-combined.swift; fi
+	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) bin/terminalclip-combined.swift && $(SWIFTC) $(MACOS_TARGET_FLAGS) -typecheck -framework AppKit -framework ApplicationServices -framework Carbon bin/terminalclip-combined.swift; fi
 
 install: build
 	mkdir -p $(PREFIX)
@@ -97,9 +104,9 @@ clean:
 	rm -rf bin
 
 # RunnerPulse: native AppKit + SwiftUI menu bar utility.
-bin/RunnerPulse.app/Contents/MacOS/RunnerPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/runnerpulse/runnerpulse.swift tools/runnerpulse/Info.plist | bin
+bin/RunnerPulse.app/Contents/MacOS/RunnerPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/runnerpulse/runnerpulse.swift tools/runnerpulse/Info.plist Makefile | bin
 	mkdir -p bin/RunnerPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Security tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/runnerpulse/runnerpulse.swift -o bin/RunnerPulse.app/Contents/MacOS/RunnerPulse
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Security tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/runnerpulse/runnerpulse.swift -o bin/RunnerPulse.app/Contents/MacOS/RunnerPulse
 	cp tools/runnerpulse/Info.plist bin/RunnerPulse.app/Contents/Info.plist
 	-codesign --force --sign - bin/RunnerPulse.app
 
@@ -119,7 +126,7 @@ refresh-runnerpulse:
 
 test-runnerpulse: | bin
 	@bash tools/shared/check-swiftui-clt.sh tools/runnerpulse/runnerpulse.swift
-	$(SWIFTC) -D RUNNERPULSE_TEST tools/runnerpulse/runnerpulse.swift tools/runnerpulse/tests/main.swift -o bin/runnerpulse-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -D RUNNERPULSE_TEST tools/runnerpulse/runnerpulse.swift tools/runnerpulse/tests/main.swift -o bin/runnerpulse-tests
 	./bin/runnerpulse-tests
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-runnerpulse; fi
 
@@ -140,9 +147,9 @@ uninstall-runnerpulse-observer:
 # DisplayPulse: one-file native AppKit brightness control, optional m1ddc for hardware DDC/CI.
 .PHONY: build-displaypulse install-displaypulse refresh-displaypulse test-displaypulse uninstall-displaypulse enable-displaypulse-login disable-displaypulse-login status-displaypulse-login
 
-bin/DisplayPulse.app/Contents/MacOS/DisplayPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/displaypulse/displaypulse.swift tools/displaypulse/Info.plist tools/displaypulse/build-icon.sh tools/displaypulse/assets/DisplayPulse.webp | bin
+bin/DisplayPulse.app/Contents/MacOS/DisplayPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/displaypulse/displaypulse.swift tools/displaypulse/Info.plist tools/displaypulse/build-icon.sh tools/displaypulse/assets/DisplayPulse.webp Makefile | bin
 	mkdir -p bin/DisplayPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -framework AppKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/displaypulse/displaypulse.swift -o bin/DisplayPulse.app/Contents/MacOS/DisplayPulse
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/displaypulse/displaypulse.swift -o bin/DisplayPulse.app/Contents/MacOS/DisplayPulse
 	cp tools/displaypulse/Info.plist bin/DisplayPulse.app/Contents/Info.plist
 	@/bin/bash tools/displaypulse/build-icon.sh
 	-codesign --force --sign - bin/DisplayPulse.app
@@ -162,7 +169,7 @@ refresh-displaypulse:
 	@open -n "$(HOME)/.local/opt/DisplayPulse.app"
 
 test-displaypulse: build-displaypulse
-	$(SWIFTC) -parse-as-library -D DISPLAYPULSE_TEST -framework AppKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/displaypulse/displaypulse.swift -o bin/displaypulse-probe-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library -D DISPLAYPULSE_TEST -framework AppKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/displaypulse/displaypulse.swift -o bin/displaypulse-probe-tests
 	@bin/displaypulse-probe-tests --self-test
 	@bin/DisplayPulse.app/Contents/MacOS/DisplayPulse --help | grep -q "brightness controller"
 	@plutil -lint bin/DisplayPulse.app/Contents/Info.plist
@@ -199,9 +206,9 @@ uninstall-displaypulse:
 # PortPulse: TCP listener monitor; macOS AppKit app that lives only in the menu bar.
 .PHONY: build-portpulse install-portpulse refresh-portpulse test-portpulse uninstall-portpulse enable-portpulse-login disable-portpulse-login status-portpulse-login
 
-bin/PortPulse.app/Contents/MacOS/PortPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/portpulse/portpulse.swift tools/portpulse/Info.plist | bin
+bin/PortPulse.app/Contents/MacOS/PortPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/portpulse/portpulse.swift tools/portpulse/Info.plist Makefile | bin
 	mkdir -p bin/PortPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -framework AppKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/portpulse/portpulse.swift -o bin/PortPulse.app/Contents/MacOS/PortPulse
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/portpulse/portpulse.swift -o bin/PortPulse.app/Contents/MacOS/PortPulse
 	cp tools/portpulse/Info.plist bin/PortPulse.app/Contents/Info.plist
 	-codesign --force --sign - bin/PortPulse.app
 
@@ -220,7 +227,7 @@ refresh-portpulse:
 	@open -n "$(HOME)/.local/opt/PortPulse.app"
 
 test-portpulse: | bin
-	$(SWIFTC) -parse-as-library -D PORTPULSE_TEST $(if $(filter Darwin,$(shell uname -s)),$(PULSE_MENU_UI)) tools/shared/PulseTelemetry.swift tools/portpulse/portpulse.swift tools/portpulse/tests/main.swift -o bin/portpulse-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library -D PORTPULSE_TEST $(if $(filter Darwin,$(shell uname -s)),$(PULSE_MENU_UI)) tools/shared/PulseTelemetry.swift tools/portpulse/portpulse.swift tools/portpulse/tests/main.swift -o bin/portpulse-tests
 	./bin/portpulse-tests
 	@/bin/bash -n tools/portpulse/login-item.sh
 	@if [ "$$(uname -s)" = Darwin ]; then \
@@ -264,13 +271,11 @@ LLMPULSE_SOURCES = $(PULSE_MENU_UI) tools/shared/PulseTelemetry.swift tools/shar
 
 # Match LSMinimumSystemVersion in tools/llmpulse/Info.plist; do not rely on
 # the SDK/compiler default (e.g. a newer local Xcode can emit a macOS 26 binary).
-LLMPULSE_DEPLOYMENT_TARGET = 13.0
-LLMPULSE_SWIFT_TARGET = $(shell uname -m)-apple-macosx$(LLMPULSE_DEPLOYMENT_TARGET)
 
-bin/LLMPulse.app/Contents/MacOS/LLMPulse: $(LLMPULSE_SOURCES) tools/llmpulse/Info.plist | bin
+bin/LLMPulse.app/Contents/MacOS/LLMPulse: $(LLMPULSE_SOURCES) tools/llmpulse/Info.plist Makefile | bin
 	mkdir -p bin/LLMPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(LLMPULSE_SWIFT_TARGET) -framework AppKit -framework SwiftUI -framework Combine -framework IOKit $(LLMPULSE_SOURCES) -o bin/LLMPulse.app/Contents/MacOS/LLMPulse
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(LLMPULSE_SWIFT_TARGET) tools/llmpulse/QuotaCore.swift tools/llmpulse/QuotaRuntime.swift tools/llmpulse/ingest.swift -o bin/LLMPulse.app/Contents/MacOS/LLMPulseIngest
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Combine -framework IOKit $(LLMPULSE_SOURCES) -o bin/LLMPulse.app/Contents/MacOS/LLMPulse
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) tools/llmpulse/QuotaCore.swift tools/llmpulse/QuotaRuntime.swift tools/llmpulse/ingest.swift -o bin/LLMPulse.app/Contents/MacOS/LLMPulseIngest
 	cp tools/llmpulse/Info.plist bin/LLMPulse.app/Contents/Info.plist
 	codesign --force --sign - bin/LLMPulse.app
 
@@ -281,11 +286,11 @@ test-llmpulse: test-pulse-telemetry | bin
 	@/bin/bash -n tools/llmpulse/login-item.sh
 	@/bin/bash -n tools/llmpulse/check-compatibility.sh
 	@/bin/bash -n tools/llmpulse/tests/native-check.sh
-	$(SWIFTC) tools/llmpulse/QuotaCore.swift tools/llmpulse/tests/main.swift -o bin/llmpulse-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/llmpulse/QuotaCore.swift tools/llmpulse/tests/main.swift -o bin/llmpulse-tests
 	./bin/llmpulse-tests
-	$(SWIFTC) tools/llmpulse/QuotaCore.swift tools/llmpulse/QuotaPresentation.swift tools/llmpulse/tests/presentation/main.swift -o bin/llmpulse-presentation-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/llmpulse/QuotaCore.swift tools/llmpulse/QuotaPresentation.swift tools/llmpulse/tests/presentation/main.swift -o bin/llmpulse-presentation-tests
 	./bin/llmpulse-presentation-tests
-	$(SWIFTC) tools/llmpulse/ClaudeStatusLineManager.swift tools/llmpulse/tests/claude-connection/main.swift -o bin/llmpulse-claude-connection-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/llmpulse/ClaudeStatusLineManager.swift tools/llmpulse/tests/claude-connection/main.swift -o bin/llmpulse-claude-connection-tests
 	./bin/llmpulse-claude-connection-tests
 	@/bin/bash tools/llmpulse/tests/native-check.sh
 
@@ -320,15 +325,14 @@ status-llmpulse-login:
 
 # PulseHub: standalone desktop launcher, not a menu-bar status item.
 .PHONY: build-pulsehub install-pulsehub refresh-pulsehub test-pulsehub
-PULSEHUB_TARGET = $(shell uname -m)-apple-macosx13.0
 PULSEHUB_SOURCES = $(PULSE_MENU_UI) tools/pulsehub/AppearanceView.swift tools/shared/PulseTelemetry.swift tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/PulseBrand.swift tools/pulsehub/pulsehub.swift
 PULSEHUB_ASSETS = tools/pulsehub/assets/render-brand.swift tools/pulsehub/build-icon.sh
 
-bin/PulseHub.app/Contents/MacOS/PulseHub: $(PULSEHUB_SOURCES) $(PULSEHUB_ASSETS) tools/pulsehub/Info.plist | bin
+bin/PulseHub.app/Contents/MacOS/PulseHub: $(PULSEHUB_SOURCES) $(PULSEHUB_ASSETS) tools/pulsehub/Info.plist Makefile | bin
 	mkdir -p bin/PulseHub.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(PULSEHUB_TARGET) -framework AppKit -framework SwiftUI -framework Combine $(PULSEHUB_SOURCES) -o $@
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Combine $(PULSEHUB_SOURCES) -o $@
 	cp tools/pulsehub/Info.plist bin/PulseHub.app/Contents/Info.plist
-	/bin/bash tools/pulsehub/build-icon.sh
+	/bin/bash tools/pulsehub/build-icon.sh $(MACOS_TARGET_FLAGS)
 	codesign --force --sign - bin/PulseHub.app
 
 build-pulsehub: bin/PulseHub.app/Contents/MacOS/PulseHub
@@ -345,7 +349,7 @@ refresh-pulsehub:
 
 test-pulsehub: | bin
 	@bash tools/shared/check-swiftui-clt.sh tools/pulsehub/*.swift
-	$(SWIFTC) tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/tests/main.swift -o bin/pulsehub-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/tests/main.swift -o bin/pulsehub-tests
 	./bin/pulsehub-tests
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-pulsehub && plutil -lint bin/PulseHub.app/Contents/Info.plist && codesign --verify --strict bin/PulseHub.app && test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/PulseHub.app/Contents/Info.plist)" = false; fi
 	@/bin/bash -n tools/pulsehub/build-icon.sh
@@ -354,20 +358,19 @@ test-pulsehub: | bin
 # LinkedInPulse: AppKit + persistent WebKit, no external dependencies.
 .PHONY: build-linkedinpulse test-linkedinpulse install-linkedinpulse refresh-linkedinpulse uninstall-linkedinpulse
 
-LINKEDINPULSE_SWIFT_TARGET = $(shell uname -m)-apple-macosx13.0
 LINKEDINPULSE_APP = bin/LinkedInPulse.app
 LINKEDINPULSE_INSTALL = $(HOME)/.local/opt/LinkedInPulse.app
 
-$(LINKEDINPULSE_APP)/Contents/MacOS/LinkedInPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/linkedinpulse/linkedinpulse.swift tools/linkedinpulse/Info.plist | bin
+$(LINKEDINPULSE_APP)/Contents/MacOS/LinkedInPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/linkedinpulse/linkedinpulse.swift tools/linkedinpulse/Info.plist Makefile | bin
 	mkdir -p "$(LINKEDINPULSE_APP)/Contents/MacOS"
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(LINKEDINPULSE_SWIFT_TARGET) -framework AppKit -framework WebKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/linkedinpulse/linkedinpulse.swift -o "$@"
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework WebKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/linkedinpulse/linkedinpulse.swift -o "$@"
 	cp tools/linkedinpulse/Info.plist "$(LINKEDINPULSE_APP)/Contents/Info.plist"
 	codesign --force --sign - "$(LINKEDINPULSE_APP)"
 
 build-linkedinpulse: $(LINKEDINPULSE_APP)/Contents/MacOS/LinkedInPulse
 
 test-linkedinpulse: | bin
-	$(SWIFTC) -parse-as-library -D LINKEDINPULSE_TEST tools/linkedinpulse/linkedinpulse.swift -o bin/linkedinpulse-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library -D LINKEDINPULSE_TEST tools/linkedinpulse/linkedinpulse.swift -o bin/linkedinpulse-tests
 	./bin/linkedinpulse-tests
 	@if [ "$$(uname -s)" = Darwin ]; then \
 		$(MAKE) build-linkedinpulse && \
@@ -399,10 +402,9 @@ uninstall: uninstall-linkedinpulse
 
 # WhatsPulse: experimental opt-in native WhatsApp Web wrapper.
 .PHONY: build-whatspulse install-whatspulse refresh-whatspulse test-whatspulse uninstall-whatspulse
-WHATSPULSE_TARGET = $(shell uname -m)-apple-macosx13.0
-bin/WhatsPulse.app/Contents/MacOS/WhatsPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/whatspulse/whatspulse.swift tools/whatspulse/Info.plist | bin
+bin/WhatsPulse.app/Contents/MacOS/WhatsPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/whatspulse/whatspulse.swift tools/whatspulse/Info.plist Makefile | bin
 	mkdir -p bin/WhatsPulse.app/Contents/MacOS
-	$(SWIFTC) -parse-as-library $(SWIFTFLAGS) -target $(WHATSPULSE_TARGET) -framework AppKit -framework WebKit -framework UserNotifications tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework WebKit -framework UserNotifications tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
 	cp tools/whatspulse/Info.plist bin/WhatsPulse.app/Contents/Info.plist
 	codesign --force --sign - bin/WhatsPulse.app
 
@@ -458,16 +460,16 @@ THERMALPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/shared/AppleSMC.s
 bin/thermalpulse-combined.swift: $(THERMALPULSE_SOURCES) | bin
 	cat $^ > $@
 
-bin/ThermalPulse.app/Contents/MacOS/ThermalPulse: bin/thermalpulse-combined.swift tools/thermalpulse/Info.plist
+bin/ThermalPulse.app/Contents/MacOS/ThermalPulse: bin/thermalpulse-combined.swift tools/thermalpulse/Info.plist Makefile
 	mkdir -p bin/ThermalPulse.app/Contents/MacOS
-	$(SWIFTC) $(SWIFTFLAGS) -framework AppKit -framework IOKit $< -o $@
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) $(SWIFTFLAGS) -framework AppKit -framework IOKit $< -o $@
 	cp tools/thermalpulse/Info.plist bin/ThermalPulse.app/Contents/Info.plist
 	codesign --force --sign - bin/ThermalPulse.app
 
 build-thermalpulse: bin/ThermalPulse.app/Contents/MacOS/ThermalPulse
 
 test-thermalpulse: build-thermalpulse
-	$(SWIFTC) -D THERMALPULSE_TEST -framework AppKit -framework IOKit bin/thermalpulse-combined.swift -o bin/thermalpulse-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -D THERMALPULSE_TEST -framework AppKit -framework IOKit bin/thermalpulse-combined.swift -o bin/thermalpulse-tests
 	./bin/thermalpulse-tests
 	plutil -lint bin/ThermalPulse.app/Contents/Info.plist
 	bash -n tools/thermalpulse/login-item.sh
@@ -503,16 +505,16 @@ POWERPULSE_SOURCES = tools/shared/PulseTelemetry.swift tools/shared/AppleSMC.swi
 bin/powerpulse-combined.swift: $(POWERPULSE_SOURCES) | bin
 	cat $^ > $@
 
-bin/PowerPulse.app/Contents/MacOS/PowerPulse: bin/powerpulse-combined.swift tools/powerpulse/Info.plist
+bin/PowerPulse.app/Contents/MacOS/PowerPulse: bin/powerpulse-combined.swift tools/powerpulse/Info.plist Makefile
 	mkdir -p bin/PowerPulse.app/Contents/MacOS
-	$(SWIFTC) $(SWIFTFLAGS) -framework AppKit -framework IOKit $< -o $@
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) $(SWIFTFLAGS) -framework AppKit -framework IOKit $< -o $@
 	cp tools/powerpulse/Info.plist bin/PowerPulse.app/Contents/Info.plist
 	codesign --force --sign - bin/PowerPulse.app
 
 build-powerpulse: bin/PowerPulse.app/Contents/MacOS/PowerPulse
 
 test-powerpulse: build-powerpulse
-	$(SWIFTC) -D POWERPULSE_TEST -framework AppKit -framework IOKit bin/powerpulse-combined.swift -o bin/powerpulse-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -D POWERPULSE_TEST -framework AppKit -framework IOKit bin/powerpulse-combined.swift -o bin/powerpulse-tests
 	./bin/powerpulse-tests
 	plutil -lint bin/PowerPulse.app/Contents/Info.plist
 	bash -n tools/powerpulse/login-item.sh
@@ -543,20 +545,28 @@ uninstall-powerpulse: disable-powerpulse-login
 
 .PHONY: test-pulse-telemetry
 test-pulse-telemetry: | bin
-	$(SWIFTC) tools/shared/PulseTelemetry.swift tools/llmpulse/KorgisProcessCore.swift tools/shared/tests/telemetry/main.swift -o bin/pulse-telemetry-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/shared/PulseTelemetry.swift tools/llmpulse/KorgisProcessCore.swift tools/shared/tests/telemetry/main.swift -o bin/pulse-telemetry-tests
 	./bin/pulse-telemetry-tests
 
+.PHONY: test-macos-target
+test-macos-target:
+	@set -e; for arch in arm64 x86_64; do \
+		plan="$( $(MAKE) -n -B HOST_OS=Darwin MACOS_ARCH=$arch SWIFTC=__pulse_swiftc__ build-menumeter bin/TerminalClip.app/Contents/MacOS/TerminalClip build-runnerpulse build-displaypulse build-portpulse build-llmpulse build-pulsehub build-linkedinpulse build-whatspulse build-thermalpulse build-powerpulse )"; \
+		printf '%s\n' "$plan" | awk -v expected="$arch-apple-macosx$(MACOS_MIN_VERSION)" '$1 == "__pulse_swiftc__" { n++; targets=0; for(i=2;i<=NF;i++) if($i=="-target") { targets++; if($(i+1)!=expected) bad=1 } if(targets!=1) bad=1 } END { if(n!=12 || bad) { print "Deployment target contract failed: " expected ", compiler invocations=" n > "/dev/stderr"; exit 1 } }'; \
+	done
+	@echo "Shared macOS deployment target verified for 12 executables on arm64 and x86_64"
+
 .PHONY: test-menubar-contract
-test-menubar-contract:
+test-menubar-contract: test-macos-target
 	bash tools/shared/check-menubar-contract.sh
 
 .PHONY: test-menubar-layout
 test-menubar-layout: | bin
-	$(SWIFTC) -parse-as-library -framework AppKit $(PULSE_MENU_UI) tools/shared/tests/menubar/LayoutTests.swift -o bin/menubar-layout-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library -framework AppKit $(PULSE_MENU_UI) tools/shared/tests/menubar/LayoutTests.swift -o bin/menubar-layout-tests
 	./bin/menubar-layout-tests
 
 
 .PHONY: test-pulse-appearance
 test-pulse-appearance: | bin
-	$(SWIFTC) tools/shared/PulseAppearance.swift tools/shared/tests/appearance/main.swift -o bin/pulse-appearance-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/shared/PulseAppearance.swift tools/shared/tests/appearance/main.swift -o bin/pulse-appearance-tests
 	./bin/pulse-appearance-tests
