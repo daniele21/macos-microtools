@@ -602,7 +602,7 @@ struct HubView: View {
 }
 
 @main
-final class HubApp: NSObject, NSApplicationDelegate {
+final class HubApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var model: HubModel?
     static func main() {
@@ -631,6 +631,7 @@ final class HubApp: NSObject, NSApplicationDelegate {
         window.minSize = NSSize(width: 870, height: 640)
         window.contentViewController = NSHostingController(rootView: HubView(model: model))
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.window = window
@@ -638,18 +639,34 @@ final class HubApp: NSObject, NSApplicationDelegate {
         let item = NSMenuItem()
         menu.addItem(item)
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Hide PulseHub", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit PulseHub", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.submenu = appMenu
         NSApplication.shared.mainMenu = menu
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { model?.busy == nil }
+    // Closing or hiding the UI does not stop catalog sync or tool monitoring.
+    // Accessory mode keeps the process alive without a Dock tile.
+    private func enterBackground() {
+        NSApplication.shared.setActivationPolicy(.accessory)
+    }
+    func windowWillClose(_ notification: Notification) {
+        enterBackground()
+    }
+    func applicationDidHide(_ notification: Notification) {
+        enterBackground()
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if model?.busy != nil { return .terminateCancel }
         return .terminateNow
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { window?.makeKeyAndOrderFront(nil) }
-        return true
+        sender.setActivationPolicy(.regular)
+        sender.unhide(nil)
+        window?.makeKeyAndOrderFront(nil)
+        sender.activate(ignoringOtherApps: true)
+        return false
     }
 }
