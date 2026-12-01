@@ -551,8 +551,8 @@ test-pulse-telemetry: | bin
 .PHONY: test-macos-target
 test-macos-target:
 	@set -e; for arch in arm64 x86_64; do \
-		plan="$( $(MAKE) -n -B HOST_OS=Darwin MACOS_ARCH=$arch SWIFTC=__pulse_swiftc__ build-menumeter bin/TerminalClip.app/Contents/MacOS/TerminalClip build-runnerpulse build-displaypulse build-portpulse build-llmpulse build-pulsehub build-linkedinpulse build-whatspulse build-thermalpulse build-powerpulse )"; \
-		printf '%s\n' "$plan" | awk -v expected="$arch-apple-macosx$(MACOS_MIN_VERSION)" '$1 == "__pulse_swiftc__" { n++; targets=0; for(i=2;i<=NF;i++) if($i=="-target") { targets++; if($(i+1)!=expected) bad=1 } if(targets!=1) bad=1 } END { if(n!=12 || bad) { print "Deployment target contract failed: " expected ", compiler invocations=" n > "/dev/stderr"; exit 1 } }'; \
+		plan="$$( $(MAKE) -n -B HOST_OS=Darwin MACOS_ARCH=$$arch SWIFTC=__pulse_swiftc__ build-menumeter bin/TerminalClip.app/Contents/MacOS/TerminalClip build-runnerpulse build-displaypulse build-portpulse build-llmpulse build-pulsehub build-linkedinpulse build-whatspulse build-thermalpulse build-powerpulse )"; \
+		printf '%s\n' "$$plan" | awk -v expected="$$arch-apple-macosx$(MACOS_MIN_VERSION)" '$$1 == "__pulse_swiftc__" { n++; targets=0; for(i=2;i<=NF;i++) if($$i=="-target") { targets++; if($$(i+1)!=expected) bad=1 } if(targets!=1) bad=1 } END { if(n!=12 || bad) { print "Deployment target contract failed: " expected ", compiler invocations=" n > "/dev/stderr"; exit 1 } }'; \
 	done
 	@echo "Shared macOS deployment target verified for 12 executables on arm64 and x86_64"
 
