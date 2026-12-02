@@ -30,6 +30,10 @@ struct MigratePulseLogin {
                 print("SKIP \(tool.name): already named or custom configuration")
                 continue
             }
+            if let conflict = tool.conflictingSessionURL(home: home), fm.fileExists(atPath: conflict.path) {
+                print("SKIP \(tool.name): existing session agent; inspect both before consolidating login jobs")
+                continue
+            }
             guard tool.isInstalled(home: home) else {
                 print("SKIP \(tool.name): installed bundle missing or mismatched")
                 continue
