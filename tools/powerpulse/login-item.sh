@@ -43,13 +43,13 @@ case "${1:-}" in
     chmod 600 "$tmp"
     mv -f "$tmp" "$PLIST"
     trap - EXIT
-    launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     launchctl enable "$SERVICE"
     # A directly managed app must not be started a second time in this session.
     if /usr/bin/pgrep -u "$(id -u)" -x PowerPulse >/dev/null 2>&1; then
       echo "PowerPulse login configured; already running, will load at next login."
       exit 0
     fi
+    launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     if ! launchctl bootstrap "$DOMAIN" "$PLIST"; then
       echo "Plist installed but could not bootstrap in current GUI; retry after login." >&2
       exit 1
