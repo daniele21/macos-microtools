@@ -21,7 +21,7 @@ xml_escape() {
 render_plist() {
   local output="$1"
   local escaped_app
-  escaped_app="$(xml_escape "$APP")"
+  escaped_app="$(xml_escape "$APP/Contents/MacOS/DisplayPulse")"
   cat > "$output" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,9 +31,6 @@ render_plist() {
   <string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/open</string>
-    <string>-g</string>
-    <string>-a</string>
     <string>$escaped_app</string>
   </array>
   <key>RunAtLoad</key>
@@ -62,8 +59,13 @@ case "${1:-}" in
     trap - EXIT
 
     # Idempotent: replace only our own job, never other login agents.
-    launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     launchctl enable "$SERVICE"
+    # A directly managed app must not be started a second time in this session.
+    if /usr/bin/pgrep -u "$(id -u)" -x DisplayPulse >/dev/null 2>&1; then
+      echo "DisplayPulse login configured; already running, will load at next login."
+      exit 0
+    fi
+    launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     if ! launchctl bootstrap "$DOMAIN" "$PLIST"; then
       echo "Could not activate in this GUI session. Plist installed for next login." >&2
       echo "Check System Settings > General > Login Items & Extensions." >&2
@@ -75,7 +77,7 @@ case "${1:-}" in
   disable)
     launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     rm -f "$PLIST"
-    echo "DisplayPulse auto-start disabled. The running app, if any, is untouched."
+    echo "DisplayPulse auto-start disabled. A launchd-managed instance is stopped; manually started instances are untouched."
     ;;
   status)
     if [[ ! -f "$PLIST" ]]; then

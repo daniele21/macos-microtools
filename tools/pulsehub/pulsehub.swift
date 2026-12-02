@@ -2,11 +2,13 @@ import AppKit
 import SwiftUI
 import Combine
 import Darwin
+import ServiceManagement
 
 struct ToolStatus {
     var installed = false
     var running = false
     var login = false
+    var loginApprovalRequired = false
     var version: String?
     var update: UpdateState = .untracked
 }
@@ -67,8 +69,11 @@ final class ToolManager {
         return processes.filter { $0.value == path }.map(\.key)
     }
     func status(_ tool: ToolSpec, processes: [Int32: String]) -> ToolStatus {
-        .init(installed: tool.isInstalled(home: home), running: !matches(tool, in: processes).isEmpty,
-              login: fm.fileExists(atPath: tool.agentURL(home: home).path), version: tool.version(home: home))
+        let agent = tool.agentURL(home: home)
+        let configured = fm.fileExists(atPath: agent.path)
+        return .init(installed: tool.isInstalled(home: home), running: !matches(tool, in: processes).isEmpty,
+                     login: configured, loginApprovalRequired: configured && SMAppService.statusForLegacyPlist(at: agent) == .requiresApproval,
+                     version: tool.version(home: home))
     }
     func start(_ tool: ToolSpec) throws {
         guard tool.isInstalled(home: home) else { throw HubFailure.message("Install the tool first.") }
@@ -156,11 +161,15 @@ final class ToolManager {
             guard tool.isInstalled(home: home) else { throw HubFailure.message("Install the tool first.") }
             // Existing configurations are preserved, including direct-executable agents.
             if fm.fileExists(atPath: path.path) { return }
+            if let conflict = tool.conflictingSessionURL(home: home), fm.fileExists(atPath: conflict.path) {
+                throw HubFailure.message("RunnerPulse already has a session LaunchAgent. Inspect its login configuration before adding another job.")
+            }
             try command("/bin/launchctl", ["enable", service])
             try fm.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try PropertyListSerialization.data(fromPropertyList: tool.loginPlist(home: home), format: .xml, options: 0)
             try data.write(to: path, options: .atomic)
             // Do not bootstrap now: login preference is distinct from Start.
+            // A direct agent could otherwise create a second instance.
         } else {
             if (try? command("/bin/launchctl", ["print", service])) != nil {
                 try command("/bin/launchctl", ["bootout", service])
@@ -595,6 +604,11 @@ struct HubView: View {
             }
             Toggle("Launch at login", isOn: Binding(get: { state.login }, set: { model.perform($0 ? "Enable login" : "Disable login", tool: tool) }))
                 .toggleStyle(.switch).controlSize(.small).disabled(!state.installed && !state.login)
+                .help("Disabling login may stop an instance managed by launchd.")
+            if state.loginApprovalRequired {
+                Button("Allow in macOS Settings") { SMAppService.openSystemSettingsLoginItems() }
+                    .font(.caption).buttonStyle(.borderless)
+            }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .modifier(BrandPanel(dark: dark))
             .disabled(model.busy != nil || !known)

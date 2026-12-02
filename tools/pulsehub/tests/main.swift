@@ -11,7 +11,10 @@ precondition(meter.installedURL(home: home).path == "/tmp/Pulse Hub & Test/.loca
 let port = specs.first { $0.id == "portpulse" }!
 precondition(port.executable(in: port.installedURL(home: home)).path.hasSuffix("/PortPulse.app/Contents/MacOS/PortPulse"))
 precondition(port.loginLabel == "com.daniele.portpulse")
-precondition(specs.first { $0.id == "runnerpulse" }!.loginLabel != "com.daniele.runnerpulse.observer")
+let runner = specs.first { $0.id == "runnerpulse" }!
+precondition(runner.loginLabel != "com.daniele.runnerpulse.observer")
+precondition(runner.conflictingSessionURL(home: home)?.lastPathComponent == "com.daniele.runnerpulse.session.plist")
+precondition(port.conflictingSessionURL(home: home) == nil)
 for (id, name, label, symbol) in [
     ("linkedinpulse", "LinkedInPulse", "com.daniele.linkedinpulse", "person.crop.rectangle"),
     ("whatspulse", "WhatsPulse", "com.daniele.whatspulse", "bubble.left.and.bubble.right"),
@@ -32,7 +35,21 @@ for tool in specs {
     let decoded = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
     precondition(decoded["RunAtLoad"] as? Bool == true)
     precondition(decoded["KeepAlive"] as? Bool == false)
-    precondition((decoded["ProgramArguments"] as! [String]).last == tool.installedURL(home: home).path)
+    precondition(decoded["ProgramArguments"] as? [String] == [tool.executable(in: tool.installedURL(home: home)).path])
+    precondition(tool.migratedLoginPlist(decoded, home: home) == nil)
+    if tool.bundle != nil {
+        var legacy = decoded
+        legacy["ProgramArguments"] = ["/usr/bin/open", "-g", "-a", tool.installedURL(home: home).path]
+        legacy["StandardOutPath"] = "/tmp/pulse-test.log"
+        let migrated = tool.migratedLoginPlist(legacy, home: home)!
+        precondition(migrated["ProgramArguments"] as? [String] == decoded["ProgramArguments"] as? [String])
+        precondition(migrated["StandardOutPath"] as? String == "/tmp/pulse-test.log")
+        legacy["KeepAlive"] = true
+        precondition(tool.migratedLoginPlist(legacy, home: home) == nil)
+        legacy["KeepAlive"] = false
+        legacy["ProgramArguments"] = ["/usr/bin/open", "-g", "-a", "/Applications/Other.app"]
+        precondition(tool.migratedLoginPlist(legacy, home: home) == nil)
+    }
 }
 let receipt = InstallReceipt(fingerprint: "old", executableStamp: "file")
 precondition(InstallReceipt.status(installed: true, receipt: receipt, stamp: "file", fingerprint: "old") == .current)
