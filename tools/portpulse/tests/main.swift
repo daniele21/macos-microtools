@@ -56,6 +56,25 @@ struct PortPulseTests {
         expect(!PortPulseCore.canTerminate(root, currentUID: 501, ownPID: 999), "cannot stop another user")
         let unknown = PortListener(pid: 32, command: "unknown", uid: nil, host: "*", port: 8888)
         expect(!PortPulseCore.canTerminate(unknown, currentUID: 501, ownPID: 999), "unknown owner cannot stop")
+        let protectedSingle = PortListener(pid: 714, command: "ControlCenter", uid: 501, host: "*", port: 5000)
+        expect(!PortPulseCore.canTerminate(protectedSingle, currentUID: 501, ownPID: 999),
+               "protected macOS services cannot be stopped individually")
+        expect(PortTerminationSignal.graceful.number == SIGTERM, "graceful action maps to SIGTERM")
+        expect(PortTerminationSignal.force.number == SIGKILL, "force action maps to SIGKILL")
+        for signal in [PortTerminationSignal.graceful, .force] {
+            var calls: [(Int32, Int32)] = []
+            let report = PortTerminationReport.send(signal, to: [42, 43, 42, 44]) { pid, number in
+                calls.append((pid, number))
+                return pid == 43 ? EPERM : 0
+            }
+            expect(calls.map { $0.0 } == [42, 43, 44], "one signal per distinct PID")
+            expect(calls.allSatisfy { $0.1 == signal.number }, "no automatic escalation")
+            expect(report.sent == [42, 44] && report.failed[43] == EPERM, "delivery failures are tracked")
+            expect(report.message(exited: [42]) == "\(signal.rawValue): terminati 1 · non confermati 1 · errori 1",
+                   "delivery is distinguished from verified exit")
+            expect(report.message(exited: [42, 44]) == "\(signal.rawValue): terminati 2 · errori 1",
+                   "confirmed exits are counted separately from delivery errors")
+        }
         let summary = PortPulseSummary(results)
         expect(summary.total == 3, "port total deduplicates multiple addresses")
         expect(summary.network == 2, "network count deduplicates dual-stack wildcard binds")

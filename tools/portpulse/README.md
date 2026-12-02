@@ -39,7 +39,7 @@ può mostrare il nome della cartella senza inventare un repository Git.
 
 Una riga espansa mostra soltanto **nome progetto**, **PID**, **tempo
 di attività**, **indirizzo** e al massimo due azioni:
-\`Apri progetto\` (Finder) e \`Termina…\` (SIGTERM previa conferma).
+\`Apri progetto\` (Finder) e \`Termina…\` (SIGTERM oppure SIGKILL con ulteriore conferma).
 Niente UID, librerie, comando completo, pulsante copia o apri HTTP.
 Se macOS non consente di leggere la cartella o il comando, il valore
 mancante resta semplicemente nascosto. I dettagli vivono solo in memoria,
@@ -71,8 +71,8 @@ Prima di inviare alcun segnale, PortPulse ripete la scansione e controlla
 che TUTTI i listener selezionati siano ancora presenti, senza cambiamenti
 di PID, proprietario, porta, indirizzo o membri del gruppo. Se cambia
 qualcosa, **non interrompe nessuno**. In caso di verifica riuscita invia
-un solo **SIGTERM per PID distinto**: non usa mai sudo o SIGKILL e non
-interpreta l'invio come prova dell'effettiva chiusura. Un processo può
+un solo segnale scelto (**SIGTERM** oppure **SIGKILL**) per PID distinto.
+SIGKILL richiede un'ulteriore conferma. Non usa mai sudo né escalation automatica. Un processo può
 esporre anche altre porte oltre quelle visualizzate e i processi
 supervisionati possono riavviarsi.
 
@@ -96,12 +96,17 @@ prove the system has no listeners.
 
 ## Safe stop behavior
 
-Select an entry and click **Arresta…**. Only entries with a verified UID matching
-the current user and a PID other than 1 or PortPulse itself are eligible.
-A confirmation alert names the exact process and address.
+Select an entry and click **Termina…**. Choose **SIGTERM** for a controlled
+shutdown or **SIGKILL** for an immediate forced shutdown without cleanup.
+Only entries with a verified UID matching the current user, a PID greater than 1
+other than PortPulse itself, and a non-protected command are eligible.
+Cancel is the default; SIGKILL requires a second explicit confirmation.
 Before acting, PortPulse rescans and checks the same PID, command, UID, address,
-and port are still present, then sends **SIGTERM** directly via kill(2).
-No shell, sudo or automatic SIGKILL is involved. A very small PID-recycling
+and port are still present, then sends the selected signal directly via kill(2).
+Both actions check PID disappearance for up to one second and report confirmed
+exits, unconfirmed exits and delivery errors separately; the result remains
+visible across refreshes for 15 seconds. The listener list refreshes after the action.
+No shell, sudo or automatic escalation is involved. A small PID-recycling
 race can still exist between final verification and kill(2).
 Processes supervised by launchd may restart automatically.
 
@@ -113,7 +118,8 @@ plutil -lint bin/PortPulse.app/Contents/Info.plist
 ~~~
 
 The GitHub Actions workflow compiles on macOS and runs the parser, exposure
-classification, safe-stop eligibility and new-listener detection tests.
+classification, safe-stop eligibility, signal selection, PID deduplication,
+delivery and exit reporting, and new-listener detection tests.
 
 ## Troubleshooting
 

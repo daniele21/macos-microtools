@@ -1,7 +1,7 @@
 import Foundation
 
-// PortPulse: an on-device, read-only TCP listener monitor with an explicit,
-// user-confirmed SIGTERM action. No daemon, root helper, or network service.
+// PortPulse: on-device TCP listener monitoring with explicitly confirmed
+// SIGTERM or SIGKILL actions. No daemon, root helper, or network service.
 
 struct PortListener: Hashable {
     let pid: Int32
@@ -24,6 +24,11 @@ struct PortListener: Hashable {
 }
 
 enum PortPulseCore {
+    private static let protectedNames: Set<String> = [
+        "controlcenter", "finder", "windowserver", "launchd", "kernel_task",
+        "mdnsresponder", "sharingd", "rapportd", "loginwindow", "syslogd",
+        "systemuiserver", "coreaudiod", "distnoted", "airportd"
+    ]
     // lsof -F is field-oriented; relying on human column widths loses long
     // names, IPv6 endpoints and process names containing whitespace.
     static func parse(_ output: String) -> [PortListener] {
@@ -75,10 +80,51 @@ enum PortPulseCore {
 
     static func canTerminate(_ listener: PortListener, currentUID: Int, ownPID: Int32) -> Bool {
         listener.pid > 1 && listener.pid != ownPID &&
-        listener.uid == currentUID
+        listener.uid == currentUID &&
+        !protectedNames.contains(listener.command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 }
 
+
+// Shared by individual and grouped actions, after fresh-listener preflight.
+enum PortTerminationSignal: String {
+    case graceful = "SIGTERM"
+    case force = "SIGKILL"
+
+    var number: Int32 {
+        switch self {
+        case .graceful: return SIGTERM
+        case .force: return SIGKILL
+        }
+    }
+}
+
+struct PortTerminationReport {
+    let signal: PortTerminationSignal
+    let sent: [Int32]
+    let failed: [Int32: Int32]
+
+    static func send(_ signal: PortTerminationSignal, to pids: [Int32],
+                     deliver: (Int32, Int32) -> Int32) -> PortTerminationReport {
+        var sent: [Int32] = []
+        var failed: [Int32: Int32] = [:]
+        for pid in Set(pids).sorted() {
+            let error = deliver(pid, signal.number)
+            if error == 0 { sent.append(pid) }
+            else { failed[pid] = error }
+        }
+        return PortTerminationReport(signal: signal, sent: sent, failed: failed)
+    }
+
+    func message(exited: Set<Int32>) -> String {
+        let confirmed = sent.filter { exited.contains($0) }.count
+        let pending = sent.count - confirmed
+        var parts = ["\(signal.rawValue): terminati \(confirmed)"]
+        if pending > 0 { parts.append("non confermati \(pending)") }
+        if !failed.isEmpty { parts.append("errori \(failed.count)") }
+        return parts.joined(separator: " · ")
+    }
+}
 
 struct PortPulseSummary: Equatable {
     let total: Int
@@ -219,11 +265,6 @@ enum PortPulseGrouping {
         "node", "nodejs", "python", "python3", "java", "ruby", "php", "bash",
         "sh", "zsh", "swift", "bun", "deno", "npm", "pnpm", "yarn", "perl"
     ]
-    private static let protectedNames: Set<String> = [
-        "controlcenter", "finder", "windowserver", "launchd", "kernel_task",
-        "mdnsresponder", "sharingd", "rapportd", "loginwindow", "syslogd",
-        "systemuiserver", "coreaudiod", "distnoted", "airportd"
-    ]
 
     static func key(for listener: PortListener) -> String {
         let name = listener.command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -261,7 +302,6 @@ enum PortPulseGrouping {
 
     static func canStop(_ group: PortGroup, currentUID: Int, ownPID: Int32) -> Bool {
         guard group.ports.count > 1,
-              !protectedNames.contains(group.name.trimmingCharacters(in: .whitespaces).lowercased()),
               !group.listeners.isEmpty else { return false }
         return group.listeners.allSatisfy {
             key(for: $0) == group.key &&
@@ -434,8 +474,8 @@ private enum PortPulsePalette {
 final class PortPulseViewController: NSViewController {
     var onRefresh: (() -> Void)?
     var onQuit: (() -> Void)?
-    var onStop: ((PortListener) -> Void)?
-    var onStopGroup: ((PortGroup) -> Void)?
+    var onStop: ((PortListener, PortTerminationSignal) -> Void)?
+    var onStopGroup: ((PortGroup, PortTerminationSignal) -> Void)?
     var onInspect: ((PortListener) -> Void)?
 
     private let titleField = NSTextField(labelWithString: "PortPulse")
@@ -457,6 +497,7 @@ final class PortPulseViewController: NSViewController {
     private var detailsByID: [String: (info: PortOriginInfo, fetchedAt: Date)] = [:]
     private var inspectingID: String?
     private var lastError: String?
+    private var actionResult: (message: String, expires: Date)?
     private var latestEvent: PortListener?
     private var hasLoaded = false
 
@@ -701,6 +742,7 @@ final class PortPulseViewController: NSViewController {
             : "⚠ Scansione non riuscita"
         updatedField.textColor = error == nil ? .secondaryLabelColor : .systemOrange
         if changed || oldEvent != latestEvent { rebuild() }
+        else { updateFooter() }
     }
 
     private var visible: [PortListener] {
@@ -730,13 +772,7 @@ final class PortPulseViewController: NSViewController {
         localMetric.setAccessibilityLabel("\(summary.local) porte solo locali")
         networkMetric.setAccessibilityLabel("\(summary.network) porte con binding non-locali")
 
-        if let error = lastError {
-            footerField.stringValue = "Errore: \(error.prefix(55))"
-            footerField.textColor = .systemOrange
-        } else {
-            footerField.stringValue = "TCP · aggiornamento ogni 5 s"
-            footerField.textColor = .tertiaryLabelColor
-        }
+        updateFooter()
         if let event = latestEvent {
             eventField.stringValue = "▲ Nuova porta di rete · \(event.port) · \(event.command)"
             eventField.isHidden = false
@@ -869,7 +905,7 @@ final class PortPulseViewController: NSViewController {
             stop.isEnabled = isFullGroupVisible(group) &&
                 PortPulseGrouping.canStop(group, currentUID: Int(getuid()), ownPID: getpid())
             stop.toolTip = stop.isEnabled
-                ? "Arresta tutti i \(group.pids.count) processi dopo conferma"
+                ? "Scegli SIGTERM o SIGKILL per tutti i \(group.pids.count) processi"
                 : "Non consentito o gruppo parzialmente filtrato: mostra tutte le porte del servizio"
             let actionRow = horizontal([stop, NSView()], spacing: 6)
             sections.append(actionRow)
@@ -979,7 +1015,7 @@ final class PortPulseViewController: NSViewController {
                                    action: #selector(stopClicked))
             stop.contentTintColor = .systemRed
             stop.isEnabled = PortPulseCore.canTerminate(item, currentUID: Int(getuid()), ownPID: getpid())
-            stop.toolTip = stop.isEnabled ? "Invia SIGTERM dopo conferma" : "Solo processi verificati del tuo utente"
+            stop.toolTip = stop.isEnabled ? "Scegli SIGTERM o SIGKILL dopo conferma" : "Solo processi verificati e non protetti del tuo utente"
             actions.append(stop)
             let actionRow = horizontal(actions, spacing: 7)
             elements.append(actionRow)
@@ -1080,18 +1116,34 @@ final class PortPulseViewController: NSViewController {
               PortPulseGrouping.canStop(group, currentUID: Int(getuid()),
                                         ownPID: getpid()) else { return }
         let ports = group.ports.map(String.init).joined(separator: ", ")
+        if let signal = chooseTermination(
+            title: "Terminare \(group.pids.count) processi \(group.name)?",
+            details: "Porte: \(ports)\nPID: \(group.pids.map(String.init).joined(separator: ", "))"
+        ) {
+            onStopGroup?(group, signal)
+        }
+    }
+
+    // Shared progressive disclosure; cancel is the default in both dialogs.
+    private func chooseTermination(title: String, details: String) -> PortTerminationSignal? {
         let alert = NSAlert()
-        alert.messageText = "Terminare \(group.pids.count) processi \(group.name)?"
-        alert.informativeText =
-            "Porte selezionate: \(ports)\n" +
-            "Invierà SIGTERM ai \(group.pids.count) PID distinti. " +
-            "Può interrompere lavori in corso e altre porte degli stessi processi. " +
-            "Tutti i listener saranno ricontrollati prima dell'arresto. Nessun SIGKILL."
+        alert.messageText = title
+        alert.informativeText = details + "\nSIGTERM richiede un arresto controllato. SIGKILL forza la chiusura senza cleanup. Anche altre porte dello stesso processo possono chiudersi."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Annulla")
-        alert.addButton(withTitle: "Termina \(group.pids.count) processi")
-        if alert.runModal() == .alertSecondButtonReturn {
-            onStopGroup?(group)
+        alert.addButton(withTitle: "Termina (SIGTERM)")
+        alert.addButton(withTitle: "Forza (SIGKILL)")
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return .graceful
+        case .alertThirdButtonReturn:
+            let confirm = NSAlert()
+            confirm.messageText = "Forzare la terminazione?"
+            confirm.informativeText = details + "\nSIGKILL interrompe il processo immediatamente, senza permettere il salvataggio dei dati. I listener saranno ricontrollati prima dell'invio."
+            confirm.alertStyle = .critical
+            confirm.addButton(withTitle: "Annulla")
+            confirm.addButton(withTitle: "Invia SIGKILL")
+            return confirm.runModal() == .alertSecondButtonReturn ? .force : nil
+        default: return nil
         }
     }
 
@@ -1133,16 +1185,30 @@ final class PortPulseViewController: NSViewController {
     @objc private func stopClicked() {
         guard let item = selected,
               PortPulseCore.canTerminate(item, currentUID: Int(getuid()), ownPID: getpid()) else { return }
-        let alert = NSAlert()
-        alert.messageText = "Arrestare \(item.command)?"
-        alert.informativeText = "PID \(item.pid) · \(item.address)\nIl processo riceverà SIGTERM. Potrebbe interrompere lavori in corso. Nessun SIGKILL automatico."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Invia SIGTERM")
-        alert.addButton(withTitle: "Annulla")
-        if alert.runModal() == .alertFirstButtonReturn { onStop?(item) }
+        if let signal = chooseTermination(title: "Arrestare \(item.command)?",
+                                          details: "PID \(item.pid) · \(item.address)") {
+            onStop?(item, signal)
+        }
     }
 
-    func showActionResult(_ message: String) { footerField.stringValue = message }
+    private func updateFooter() {
+        if let error = lastError {
+            footerField.stringValue = "Errore: \(error.prefix(55))"
+            footerField.textColor = .systemOrange
+        } else if let result = actionResult, result.expires > Date() {
+            footerField.stringValue = result.message
+            footerField.textColor = .secondaryLabelColor
+        } else {
+            actionResult = nil
+            footerField.stringValue = "TCP · aggiornamento ogni 5 s"
+            footerField.textColor = .tertiaryLabelColor
+        }
+    }
+
+    func showActionResult(_ message: String) {
+        actionResult = (message, Date().addingTimeInterval(15))
+        updateFooter()
+    }
     @objc private func refreshClicked() { onRefresh?() }
     @objc private func quitClicked() { onQuit?() }
 }
@@ -1209,9 +1275,9 @@ final class PortPulseApp: NSObject, NSApplicationDelegate {
         popover.contentViewController = controller
         controller.onQuit = { NSApp.terminate(nil) }
         controller.onRefresh = { [weak self] in self?.refresh() }
-        controller.onStop = { [weak self] listener in self?.terminate(listener) }
-        controller.onStopGroup = { [weak self] group in
-            self?.terminateGroup(group)
+        controller.onStop = { [weak self] listener, signal in self?.terminate(listener, signal: signal) }
+        controller.onStopGroup = { [weak self] group, signal in
+            self?.terminateGroup(group, signal: signal)
         }
         controller.onInspect = { [weak self] listener in
             self?.inspectQueue.async { [weak self] in
@@ -1276,72 +1342,60 @@ final class PortPulseApp: NSObject, NSApplicationDelegate {
     }
 
 
-    private func terminateGroup(_ selected: PortGroup) {
-        controller.showActionResult("Verifica di \(selected.pids.count) processi…")
-        queue.async { [weak self] in
-            let result: String
-            do {
-                let all = try PortScanner.scan()
-                // Compare against every currently listening endpoint of this
-                // service, including ports that might otherwise be hidden by
-                // a UI filter. Any membership change aborts before signaling.
-                let fresh = PortPulseGrouping.groups(all)
-                    .first(where: { $0.key == selected.key })
-                guard PortPulseGrouping.validateStop(selected, against: fresh,
-                                                     currentUID: Int(getuid()),
-                                                     ownPID: getpid()) else {
-                    throw PortScanner.ScanError.unavailable(
-                        "Il gruppo è cambiato o include processi non consentiti. Nessun arresto eseguito."
-                    )
-                }
-                var sent = 0
-                var failed = 0
-                for pid in selected.pids {
-                    if Darwin.kill(pid, SIGTERM) == 0 {
-                        sent += 1
-                    } else {
-                        failed += 1
-                    }
-                }
-                result = failed == 0
-                    ? "SIGTERM inviato a \(sent) processi"
-                    : "SIGTERM: \(sent) inviati, \(failed) non riusciti"
-            } catch {
-                result = error.localizedDescription
-            }
-            DispatchQueue.main.async {
-                self?.controller.showActionResult(result)
-                self?.refresh()
+    private func terminateGroup(_ selected: PortGroup, signal: PortTerminationSignal) {
+        performTermination(signal, pids: selected.pids) { all in
+            let fresh = PortPulseGrouping.groups(all).first { $0.key == selected.key }
+            guard PortPulseGrouping.validateStop(selected, against: fresh,
+                                                 currentUID: Int(getuid()),
+                                                 ownPID: getpid()) else {
+                throw PortScanner.ScanError.unavailable(
+                    "Gruppo cambiato o non consentito. Nessun arresto eseguito."
+                )
             }
         }
     }
 
-    private func terminate(_ listener: PortListener) {
-        guard PortPulseCore.canTerminate(listener, currentUID: Int(getuid()), ownPID: getpid()) else { return }
-        controller.showActionResult("Verifica processo in corso…")
+    private func terminate(_ listener: PortListener, signal: PortTerminationSignal) {
+        performTermination(signal, pids: [listener.pid]) { fresh in
+            guard PortPulseCore.canTerminate(listener, currentUID: Int(getuid()), ownPID: getpid()),
+                  fresh.contains(listener) else {
+                throw PortScanner.ScanError.unavailable("Processo o porta cambiati: arresto annullato.")
+            }
+        }
+    }
+
+    private func performTermination(_ signal: PortTerminationSignal, pids: [Int32],
+                                    validate: @escaping ([PortListener]) throws -> Void) {
+        controller.showActionResult("Verifica di \(pids.count) processi…")
         queue.async { [weak self] in
             let outcome: String
             do {
-                let fresh = try PortScanner.scan()
-                // Recheck endpoint, UID and command to avoid stopping a recycled PID.
-                guard fresh.contains(where: {
-                    $0.pid == listener.pid && $0.command == listener.command &&
-                    $0.uid == listener.uid && $0.host == listener.host && $0.port == listener.port
-                }) else {
-                    throw PortScanner.ScanError.unavailable("Processo o porta cambiati: arresto annullato.")
+                // Both signals require fresh preflight before sending anything.
+                try validate(PortScanner.scan())
+                let report = PortTerminationReport.send(signal, to: pids) { pid, number in
+                    Darwin.kill(pid, number) == 0 ? 0 : errno
                 }
-                if Darwin.kill(listener.pid, SIGTERM) == 0 {
-                    outcome = "SIGTERM inviato al PID \(listener.pid)"
-                } else {
-                    outcome = "SIGTERM non riuscito (errno \(errno))"
+                // Signal delivery alone is not proof of process exit. Poll
+                // without further signals; ESRCH confirms absence of the PID.
+                var remaining = Set(report.sent)
+                for attempt in 0...10 {
+                    remaining = Set(remaining.filter { pid in
+                        !(Darwin.kill(pid, 0) == -1 && errno == ESRCH)
+                    })
+                    if remaining.isEmpty || attempt == 10 { break }
+                    Thread.sleep(forTimeInterval: 0.1)
                 }
-            } catch { outcome = error.localizedDescription }
+                outcome = report.message(exited: Set(report.sent).subtracting(remaining))
+            } catch {
+                outcome = error.localizedDescription
+            }
             DispatchQueue.main.async {
                 self?.controller.showActionResult(outcome)
                 self?.refresh()
             }
         }
     }
+
 }
 
 #if !PORTPULSE_TEST
