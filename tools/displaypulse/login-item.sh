@@ -59,13 +59,13 @@ case "${1:-}" in
     trap - EXIT
 
     # Idempotent: replace only our own job, never other login agents.
-    launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     launchctl enable "$SERVICE"
     # A directly managed app must not be started a second time in this session.
     if /usr/bin/pgrep -u "$(id -u)" -x DisplayPulse >/dev/null 2>&1; then
       echo "DisplayPulse login configured; already running, will load at next login."
       exit 0
     fi
+    launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     if ! launchctl bootstrap "$DOMAIN" "$PLIST"; then
       echo "Could not activate in this GUI session. Plist installed for next login." >&2
       echo "Check System Settings > General > Login Items & Extensions." >&2
