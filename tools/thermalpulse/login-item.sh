@@ -14,14 +14,14 @@ xml_escape() {
 
 render_plist() {
   local escaped_app
-  escaped_app="$(xml_escape "$APP")"
+  escaped_app="$(xml_escape "$APP/Contents/MacOS/ThermalPulse")"
   cat > "$1" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>$LABEL</string>
 <key>ProgramArguments</key><array>
-  <string>/usr/bin/open</string><string>-g</string><string>-a</string><string>$escaped_app</string>
+  <string>$escaped_app</string>
 </array>
 <key>RunAtLoad</key><true/>
 <key>LimitLoadToSessionType</key><string>Aqua</string>
@@ -45,6 +45,11 @@ case "${1:-}" in
     trap - EXIT
     launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     launchctl enable "$SERVICE"
+    # A directly managed app must not be started a second time in this session.
+    if /usr/bin/pgrep -u "$(id -u)" -x ThermalPulse >/dev/null 2>&1; then
+      echo "ThermalPulse login configured; already running, will load at next login."
+      exit 0
+    fi
     if ! launchctl bootstrap "$DOMAIN" "$PLIST"; then
       echo "Plist installed but could not bootstrap in current GUI; retry after login." >&2
       exit 1
@@ -54,7 +59,7 @@ case "${1:-}" in
   disable)
     launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
     rm -f "$PLIST"
-    echo "ThermalPulse auto-start disabled; currently running app not killed."
+    echo "ThermalPulse auto-start disabled; a launchd-managed instance is stopped."
     ;;
   status)
     if [[ ! -f "$PLIST" ]]; then echo "ThermalPulse login: disabled."; exit 1; fi
