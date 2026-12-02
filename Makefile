@@ -181,7 +181,7 @@ test-displaypulse: build-displaypulse
 	@temp=$$(mktemp); trap 'rm -f "$$temp"' EXIT; \
 		/bin/bash tools/displaypulse/login-item.sh render "$$temp"; \
 		test "$$(/usr/libexec/PlistBuddy -c 'Print :Label' "$$temp")" = "com.daniele.displaypulse"; \
-		test "$$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$$temp")" = "/usr/bin/open"; \
+		test "$$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$$temp")" = "$(HOME)/.local/opt/DisplayPulse.app/Contents/MacOS/DisplayPulse"; \
 		test "$$(/usr/libexec/PlistBuddy -c 'Print :RunAtLoad' "$$temp")" = "true"; \
 		test "$$(/usr/libexec/PlistBuddy -c 'Print :LimitLoadToSessionType' "$$temp")" = "Aqua"; \
 		echo "DisplayPulse login item plist validation passed."
@@ -330,7 +330,7 @@ PULSEHUB_ASSETS = tools/pulsehub/assets/render-brand.swift tools/pulsehub/build-
 
 bin/PulseHub.app/Contents/MacOS/PulseHub: $(PULSEHUB_SOURCES) $(PULSEHUB_ASSETS) tools/pulsehub/Info.plist Makefile | bin
 	mkdir -p bin/PulseHub.app/Contents/MacOS
-	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Combine $(PULSEHUB_SOURCES) -o $@
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Combine -framework ServiceManagement $(PULSEHUB_SOURCES) -o $@
 	cp tools/pulsehub/Info.plist bin/PulseHub.app/Contents/Info.plist
 	/bin/bash tools/pulsehub/build-icon.sh $(MACOS_TARGET_FLAGS)
 	codesign --force --sign - bin/PulseHub.app
@@ -353,7 +353,7 @@ refresh-pulsehub:
 	open "$(HOME)/Applications/PulseHub.app"
 
 test-pulsehub: | bin
-	@bash tools/shared/check-swiftui-clt.sh tools/pulsehub/*.swift
+	@bash tools/shared/check-swiftui-clt.sh $(PULSEHUB_SOURCES)
 	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/pulsehub/ToolSpec.swift tools/pulsehub/MainSource.swift tools/pulsehub/tests/main.swift -o bin/pulsehub-tests
 	./bin/pulsehub-tests
 	@if [ "$$(uname -s)" = Darwin ]; then $(MAKE) build-pulsehub && plutil -lint bin/PulseHub.app/Contents/Info.plist && codesign --verify --strict bin/PulseHub.app && test "$$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' bin/PulseHub.app/Contents/Info.plist)" = false; fi
@@ -575,3 +575,29 @@ test-menubar-layout: | bin
 test-pulse-appearance: | bin
 	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/shared/PulseAppearance.swift tools/shared/tests/appearance/main.swift -o bin/pulse-appearance-tests
 	./bin/pulse-appearance-tests
+
+# Named background agents: render-only tests and opt-in migration.
+.PHONY: test-pulse-login-names audit-pulse-login migrate-pulse-login
+bin/migrate-pulse-login: tools/pulsehub/ToolSpec.swift tools/pulsehub/migrate-login.swift Makefile | bin
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library -framework ServiceManagement tools/pulsehub/ToolSpec.swift tools/pulsehub/migrate-login.swift -o $@
+
+audit-pulse-login: bin/migrate-pulse-login
+	./bin/migrate-pulse-login --dry-run
+
+migrate-pulse-login: bin/migrate-pulse-login
+	./bin/migrate-pulse-login --apply
+
+test-pulse-login-names: bin/migrate-pulse-login
+	@set -e; temp=$$(mktemp -d); trap 'rm -rf "$$temp"' EXIT; \
+	for pair in displaypulse:DisplayPulse portpulse:PortPulse llmpulse:LLMPulse powerpulse:PowerPulse thermalpulse:ThermalPulse whatspulse:WhatsPulse; do \
+		id=$${pair%%:*}; name=$${pair##*:}; \
+		HOME="$$temp/home & spaces" /bin/bash tools/$$id/login-item.sh render "$$temp/agent.plist"; \
+		test "$$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:0' "$$temp/agent.plist")" = "$$temp/home & spaces/.local/opt/$$name.app/Contents/MacOS/$$name"; \
+		test "$$(/usr/libexec/PlistBuddy -c 'Print :Label' "$$temp/agent.plist")" = "com.daniele.$$id"; \
+		if /usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$$temp/agent.plist" >/dev/null 2>&1; then exit 1; fi; \
+	done
+	@echo "Named login agents verified"
+
+ifeq ($(HOST_OS),Darwin)
+test-pulsehub: test-pulse-login-names
+endif
