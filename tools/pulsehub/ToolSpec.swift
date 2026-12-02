@@ -31,6 +31,12 @@ struct ToolSpec: Identifiable {
     func agentURL(home: URL) -> URL {
         home.appendingPathComponent("Library/LaunchAgents/\(loginLabel).plist")
     }
+    // RunnerPulse's old session LaunchAgent can already start the same app.
+    // Never create a second direct job while it exists.
+    func conflictingSessionURL(home: URL) -> URL? {
+        guard id == "runnerpulse" else { return nil }
+        return home.appendingPathComponent("Library/LaunchAgents/com.daniele.runnerpulse.session.plist")
+    }
     func loginPlist(home: URL) -> [String: Any] {
         let args = [executable(in: installedURL(home: home)).path]
         return ["Label": loginLabel, "ProgramArguments": args, "RunAtLoad": true,
