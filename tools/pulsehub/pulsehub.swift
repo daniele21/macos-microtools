@@ -161,6 +161,9 @@ final class ToolManager {
             guard tool.isInstalled(home: home) else { throw HubFailure.message("Install the tool first.") }
             // Existing configurations are preserved, including direct-executable agents.
             if fm.fileExists(atPath: path.path) { return }
+            if let conflict = tool.conflictingSessionURL(home: home), fm.fileExists(atPath: conflict.path) {
+                throw HubFailure.message("RunnerPulse already has a session LaunchAgent. Inspect its login configuration before adding another job.")
+            }
             try command("/bin/launchctl", ["enable", service])
             try fm.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try PropertyListSerialization.data(fromPropertyList: tool.loginPlist(home: home), format: .xml, options: 0)
