@@ -11,7 +11,10 @@ precondition(meter.installedURL(home: home).path == "/tmp/Pulse Hub & Test/.loca
 let port = specs.first { $0.id == "portpulse" }!
 precondition(port.executable(in: port.installedURL(home: home)).path.hasSuffix("/PortPulse.app/Contents/MacOS/PortPulse"))
 precondition(port.loginLabel == "com.daniele.portpulse")
-precondition(specs.first { $0.id == "runnerpulse" }!.loginLabel != "com.daniele.runnerpulse.observer")
+let runner = specs.first { $0.id == "runnerpulse" }!
+precondition(runner.loginLabel != "com.daniele.runnerpulse.observer")
+precondition(runner.conflictingSessionURL(home: home)?.lastPathComponent == "com.daniele.runnerpulse.session.plist")
+precondition(port.conflictingSessionURL(home: home) == nil)
 for (id, name, label, symbol) in [
     ("linkedinpulse", "LinkedInPulse", "com.daniele.linkedinpulse", "person.crop.rectangle"),
     ("whatspulse", "WhatsPulse", "com.daniele.whatspulse", "bubble.left.and.bubble.right"),
