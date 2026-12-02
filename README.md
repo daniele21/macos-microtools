@@ -126,3 +126,47 @@ PortPulse runs entirely in the menu bar and polls TCP listeners every 5 seconds.
 ## Social tools in PulseHub
 
 Run `make refresh-pulsehub`, open PulseHub and use **Sync main** to discover LinkedInPulse and WhatsPulse. Install and start each tool explicitly; login launch is optional. Standalone commands: `make test-linkedinpulse`, `make refresh-linkedinpulse`, `make test-whatspulse`, `make refresh-whatspulse`. WhatsPulse remains excluded from aggregate `make install`. See each tool's README for WebKit session and badge limitations.
+
+
+### Recognizable macOS background items
+
+PulseHub and the standalone login targets register each installed app's
+`Contents/MacOS/<AppName>` executable rather than the generic
+`/usr/bin/open` command. The per-tool launchd label is unchanged, and
+`RunAtLoad` remains login-only (no KeepAlive restart loop). This makes
+the executable name recognizable in macOS Background Items; actual naming,
+grouping and approval are controlled by macOS, especially for ad-hoc-signed
+bundles. Manual Start continues to be separate from login registration.
+Disabling login may stop a launchd-managed instance, but does not stop a
+manually launched app. Standalone enable will defer loading to the next login
+if a matching process is already running.
+
+For existing enabled PulseHub agents, review and apply the explicit migration
+from the repository root:
+
+```sh
+make audit-pulse-login
+make migrate-pulse-login
+```
+
+Only exact legacy Pulse app launchers using `open -g -a <installed bundle>`
+are eligible. Agents not reported as enabled by macOS, missing apps,
+custom agents, already named agents, MenuMeter, the privileged LedPulse
+daemon and the separate RunnerPulse observer/session are left untouched.
+The migration preserves the labels and existing plist properties, saves
+original files under `~/Library/Application Support/PulseHub/login-backups/`,
+and does not restart jobs, reset Background Task Management or enable a
+disabled service. Log out and back in to load the new configuration.
+Verify names and approval in System Settings > General > Login Items &
+Extensions, or with `sfltool dumpbtm`. Older cached rows may take time
+to disappear; verify the executable path and label, not just the row name.
+PulseHub's login switch denotes configured startup; when macOS reports
+approval is required it shows a link to the system settings.
+
+To roll back, restore the specific backed-up plist to its original path
+under `~/Library/LaunchAgents` and log out and back in again. Do not copy
+backup plists into LaunchAgents with alternative filenames.
+
+`make test-pulsehub` checks the named-agent contract and migration matching;
+on macOS it also builds the migration utility and renders the standalone
+login plists without registering any jobs.
