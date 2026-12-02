@@ -153,6 +153,7 @@ Only exact legacy Pulse app launchers using `open -g -a <installed bundle>`
 are eligible. Agents not reported as enabled by macOS, missing apps,
 custom agents, already named agents, MenuMeter, the privileged LedPulse
 daemon and the separate RunnerPulse observer/session are left untouched.
+RunnerPulse hub is also skipped if the separate session agent exists, avoiding two direct launches of the same app. Inspect both configurations before consolidating them.
 The migration preserves the labels and existing plist properties, saves
 original files under `~/Library/Application Support/PulseHub/login-backups/`,
 and does not restart jobs, reset Background Task Management or enable a
