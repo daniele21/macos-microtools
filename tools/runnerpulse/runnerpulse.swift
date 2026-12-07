@@ -1323,7 +1323,7 @@ private struct LocalRunnerCard: View {
                 Text("Nessun heartbeat recente · stato non verificato")
                     .font(.system(size: 10)).foregroundStyle(.secondary)
                 if let job = snapshot?.job {
-                    Text("Ultimo job osservato: \(job.originTitle) · \(job.name ?? job.workflow ?? \"Job\")")
+                    Text("Ultimo job osservato: \(job.originTitle) · \(job.name ?? job.workflow ?? "Job")")
                         .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
                 }
             } else if status == "stopped" {
