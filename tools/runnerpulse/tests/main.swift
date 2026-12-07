@@ -136,6 +136,8 @@ let resourceSnapshot = Data(#"""
 }
 """#.utf8)
 let withResources = try JSONDecoder().decode(RunnerPulseLocalSnapshot.self, from: resourceSnapshot)
+let recentRunningWithoutJob = try decoder.decode(RunnerPulseLocalSnapshot.self, from: Data(String(decoding: resourceSnapshot, as: UTF8.self).replacingOccurrences(of: "1000", with: String(Int(Date().timeIntervalSince1970))).utf8))
+check(recentRunningWithoutJob.isRunning, "live worker counts even before job metadata arrives")
 check(withResources.resources?.cpu_percent == 18.6, "decode aggregated CPU")
 check(withResources.resources?.process_count == 3, "process tree count")
 check(withResources.resources?.ramGB == 6.0, "bytes to GiB conversion")
@@ -187,7 +189,7 @@ let unresolvedJSON = Data(#"""
 }
 """#.utf8)
 let unresolved = try decoder.decode(RunnerPulseLocalSnapshot.self, from: unresolvedJSON)
-check(unresolved.job?.originTitle == "Origine non verificata", "do not misattribute unresolved requests")
+check(unresolved.job?.originTitle == "daniele21/local-runner-infra · origine non verificata", "show executor without misattributing source")
 check(unresolved.job?.sourceCommitURL == nil, "no false link for central event commit")
 
 
@@ -201,6 +203,13 @@ let invalid = Data(#"{"schema_version":5,"runner_id":1,"session_id":"x","pid":1,
 try invalid.write(to: dir.appendingPathComponent("runner-1.json"))
 check(RunnerPulseLocalReader.load(from: dir).count == 1, "reject unsupported schema")
 
+let extraJSON = Data(String(decoding: localJSON, as: UTF8.self).replacingOccurrences(of: "\"runner_id\": 2", with: "\"runner_id\": 7").utf8)
+try extraJSON.write(to: dir.appendingPathComponent("runner-7.json"))
+let extra = try decoder.decode(RunnerPulseLocalSnapshot.self, from: extraJSON)
+check(RunnerPulseLocalReader.load(from: dir).count == 2, "read dynamically discovered runner")
+check(RunnerPulseLocalPolicy.runnerIDs([extra], at: freshAt1003) == [1, 2, 3, 4, 7], "extra runner inventory")
+check(RunnerPulseLocalPolicy.overview([extra], at: freshAt1003).running == 1, "extra runner contributes to active count")
+check(RunnerPulseLocalPolicy.overview([extra], at: freshAt1003).other == 4, "extra runner does not distort unknown count")
 let logDir = dir.appendingPathComponent("Library/Logs/RunnerPulse")
 try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
 try Data("Observer error: github_pat_ABC123123 must be hidden\n".utf8)
