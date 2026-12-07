@@ -180,7 +180,7 @@ struct RunnerPulseLocalJob: Decodable {
     let steps: [String]?
 
     var originTitle: String {
-        if attribution_status == "unresolved" { return "Origine non verificata" }
+        if attribution_status == "unresolved" { return execution_repository.map { "\($0) · origine non verificata" } ?? "Origine non verificata" }
         return repository ?? "Repository in identificazione…"
     }
     var triggerTitle: String {
@@ -249,7 +249,7 @@ struct RunnerPulseLocalSnapshot: Decodable, Identifiable {
         let age = now.timeIntervalSince1970 - updated_at
         return schema_version == 1 && age >= -5 && age <= 6
     }
-    var isRunning: Bool { isFresh() && status == "running" && job != nil }
+    var isRunning: Bool { isFresh() && status == "running" }
     var isIdle: Bool { isFresh() && status == "idle" }
 }
 
@@ -261,8 +261,13 @@ enum RunnerPulseLocalReader {
 
     static func load(from directory: URL = defaultDirectory()) -> [RunnerPulseLocalSnapshot] {
         let decoder = JSONDecoder()
-        return (1...4).compactMap { id in
-            let file = directory.appendingPathComponent("runner-\(id).json")
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory,
+            includingPropertiesForKeys: nil)) ?? []
+        return files.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { file in
+            let name = file.lastPathComponent
+            guard name.hasPrefix("runner-"), name.hasSuffix(".json"),
+                  let id = Int(name.dropFirst(7).dropLast(5)), (1...999).contains(id),
+                  name == "runner-\(id).json" else { return nil }
             guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
                   let bytes = attrs[.size] as? NSNumber, bytes.intValue <= 128 * 1024,
                   let data = try? Data(contentsOf: file),
@@ -287,10 +292,14 @@ enum RunnerPulseLocalPolicy {
 
     // A fresh stopped/starting runner is not idle, and an absent or expired
     // snapshot must never be presented as an available runner.
+    static func runnerIDs(_ snapshots: [RunnerPulseLocalSnapshot], at now: Date = Date()) -> [Int] {
+        Array(Set(1...4).union(snapshots.filter { $0.isFresh(now: now) && (1...999).contains($0.runner_id) }.map(\.runner_id))).sorted()
+    }
+
     static func overview(_ snapshots: [RunnerPulseLocalSnapshot],
                          at now: Date = Date()) -> (running: Int, idle: Int, other: Int) {
         var latest: [Int: RunnerPulseLocalSnapshot] = [:]
-        for item in snapshots where (1...4).contains(item.runner_id) && item.isFresh(now: now) {
+        for item in snapshots where (1...999).contains(item.runner_id) && item.isFresh(now: now) {
             if let previous = latest[item.runner_id], previous.updated_at > item.updated_at {
                 continue
             }
@@ -298,7 +307,7 @@ enum RunnerPulseLocalPolicy {
         }
         let running = latest.values.filter { $0.status == "running" }.count
         let idle = latest.values.filter { $0.status == "idle" }.count
-        return (running, idle, 4 - running - idle)
+        return (running, idle, runnerIDs(snapshots, at: now).count - running - idle)
     }
 }
 
@@ -750,6 +759,8 @@ final class RunnerPulseState: ObservableObject {
     @Published var observerErrorLog = ""
     private var localTimer: Timer?
     private var lastLocalPollWasFresh = false
+    private var localUnavailableSince: Date?
+    private var lastObserverRecovery: Date?
     private var token: String?
     private var lastRequest: Date?
     private var generation = 0
@@ -842,6 +853,7 @@ final class RunnerPulseState: ObservableObject {
     func restartObserver() {
         guard !restartingObserver else { return }
         restartingObserver = true
+        lastObserverRecovery = Date()
         observerMessage = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let message: String
@@ -885,6 +897,17 @@ final class RunnerPulseState: ObservableObject {
         )
         lastLocalPollWasFresh = currentFresh
         localSnapshots = current
+        let now = Date()
+        if currentFresh {
+            localUnavailableSince = nil
+        } else {
+            if localUnavailableSince == nil { localUnavailableSince = now }
+            // Recover only the observer, with backoff; never restart CI workers.
+            if let since = localUnavailableSince, now.timeIntervalSince(since) >= 15,
+               lastObserverRecovery.map({ now.timeIntervalSince($0) >= 300 }) ?? true {
+                restartObserver()
+            }
+        }
         PulseTelemetry.record("runnerpulse-local", metrics: ["snapshot_count": Double(current.count), "fresh_count": Double(current.filter { $0.isFresh() }.count)], state: currentFresh ? "fresh" : "stale", interval: 15)
         // Refresh immediately when the last live local heartbeat disappears,
         // rather than waiting for the next slow GitHub polling interval.
@@ -1022,12 +1045,20 @@ private struct SimpleJobRow: View {
     var body: some View {
         Button { openGitHub(item.url) } label: {
             HStack(spacing: 8) {
-                Image(systemName: "clock")
-                    .foregroundStyle(.orange)
+                Image(systemName: item.job?.status == "in_progress" ? "play.circle.fill" : "clock")
+                    .foregroundStyle(item.job?.status == "in_progress" ? Color.green : Color.orange)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.repository).font(.system(size: 11, weight: .medium))
                     Text(item.name).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    if let runner = item.runnerName {
+                        Text(runner + " · " + item.branch)
+                            .font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if let step = item.step {
+                        Text(step + (item.progress.map { " · " + $0 } ?? ""))
+                            .font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(2)
+                    }
                     if item.job == nil {
                         Text("Runner non ancora assegnato · tipo non verificato")
                             .font(.system(size: 9)).foregroundStyle(.tertiary)
@@ -1239,7 +1270,7 @@ private struct LocalRunnerCard: View {
                             .background(Color.primary.opacity(0.065), in: Capsule())
                             .lineLimit(1)
                     }
-                    Text(job.name ?? "Job in esecuzione")
+                    Text(job.name ?? job.workflow ?? "Job in esecuzione")
                         .font(.system(size: 11))
                         .lineLimit(1)
                         .help(job.name ?? "Job in esecuzione")
@@ -1291,6 +1322,10 @@ private struct LocalRunnerCard: View {
             } else if status == "unobserved" {
                 Text("Nessun heartbeat recente · stato non verificato")
                     .font(.system(size: 10)).foregroundStyle(.secondary)
+                if let job = snapshot?.job {
+                    Text("Ultimo job osservato: \(job.originTitle) · \(job.name ?? job.workflow ?? "Job")")
+                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
+                }
             } else if status == "stopped" {
                 Text("Runner fermato · non disponibile per nuovi job")
                     .font(.system(size: 10)).foregroundStyle(.secondary)
@@ -1345,11 +1380,11 @@ private struct LocalDashboard: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
-                Circle().fill(RunnerPulseStyle.running).frame(width: 6, height: 6)
-                Text("Telemetria locale")
+                Circle().fill(live.isEmpty ? RunnerPulseStyle.warning : RunnerPulseStyle.running).frame(width: 6, height: 6)
+                Text(live.isEmpty ? "Ultima telemetria locale (scaduta)" : "Telemetria locale")
                     .font(.system(size: 11, weight: .semibold))
                 Spacer()
-                Text("\(live.count)/4 osservati")
+                Text("\(live.count)/\(RunnerPulseLocalPolicy.runnerIDs(snapshots).count) osservati")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -1384,12 +1419,35 @@ private struct LocalDashboard: View {
 
                     // Busy runners lead; idle cards remain short and unobserved
                     // runners stay visible instead of appearing falsely idle.
-                    ForEach((1...4).sorted { a, b in
+                    ForEach(RunnerPulseLocalPolicy.runnerIDs(snapshots).sorted { a, b in
                         let aRunning = snapshots.first { $0.runner_id == a }?.isRunning == true
                         let bRunning = snapshots.first { $0.runner_id == b }?.isRunning == true
                         return aRunning == bRunning ? a < b : aRunning && !bRunning
                     }, id: \.self) { id in
                         LocalRunnerCard(id: id, snapshot: snapshots.first { $0.runner_id == id })
+                    }
+
+                    if state.configured, let updated = state.snapshot.lastUpdated {
+                        HStack {
+                            Text("GITHUB · JOB IN ESECUZIONE").tracking(0.7)
+                            Spacer()
+                            Text(updated.formatted(date: .omitted, time: .standard))
+                        }
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 8)
+                        Text("Vista remota separata · può includere gli stessi job locali")
+                            .font(.system(size: 10)).foregroundStyle(.secondary)
+                        ForEach(state.snapshot.running) { job in
+                            SimpleJobRow(item: job)
+                        }
+                        if state.snapshot.running.isEmpty {
+                            Text("Nessun job rilevato nei repository configurati")
+                                .font(.system(size: 10)).foregroundStyle(.secondary)
+                        }
+                        ForEach(state.snapshot.errors + state.snapshot.warnings, id: \.self) { message in
+                            Text(message).font(.system(size: 10)).foregroundStyle(.orange)
+                        }
                     }
 
                     HStack {
@@ -1570,7 +1628,7 @@ private struct RunnerPulsePanel: View {
                 .padding(.vertical, 9)
                 Divider()
             }
-            if state.hasLocalTelemetry {
+            if state.hasLocalTelemetry || (!state.localSnapshots.isEmpty && !state.configured) {
                 LocalDashboard(snapshots: state.localSnapshots, state: state)
             } else if !state.configured {
                 VStack(alignment: .leading, spacing: 12) {
@@ -1709,7 +1767,7 @@ private struct RunnerPulseDiagnosticsView: View {
             Text("Fonte: \(state.hasLocalTelemetry ? "telemetria locale live" : state.configured ? "GitHub remoto / locale indisponibile" : "telemetria locale indisponibile")")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
-            ForEach(1...4, id: \.self) { id in
+            ForEach(RunnerPulseLocalPolicy.runnerIDs(state.localSnapshots), id: \.self) { id in
                 let item = state.localSnapshots.first { $0.runner_id == id }
                 let age = item.map { Int(max(0, Date().timeIntervalSince1970 - $0.updated_at)) }
                 Text("runner-\(id): \(item?.isFresh() == true ? (item?.status ?? "sconosciuto") : "NON OSSERVATO") · heartbeat \(age.map { "\($0)s" } ?? "assente")")
@@ -1785,7 +1843,7 @@ final class RunnerPulseAppDelegate: NSObject, NSApplicationDelegate {
             let live = state.localSnapshots.filter { $0.isFresh() }
             let active = live.filter { $0.isRunning }.count
             let counts = RunnerPulseLocalPolicy.overview(live)
-            PulseMenuBar.apply(item, symbol: "server.rack", label: "\(counts.running)/4", metric: Double(counts.running))
+            PulseMenuBar.apply(item, symbol: "server.rack", label: "\(counts.running)/\(RunnerPulseLocalPolicy.runnerIDs(live).count)", metric: Double(counts.running))
             button.contentTintColor = counts.other > 0 ? .systemOrange : nil
             button.toolTip = "RunnerPulse locale · \(counts.running) attivi, \(counts.idle) disponibili, \(counts.other) da verificare"
         } else if !state.configured {
