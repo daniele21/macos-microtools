@@ -759,6 +759,8 @@ final class RunnerPulseState: ObservableObject {
     @Published var observerErrorLog = ""
     private var localTimer: Timer?
     private var lastLocalPollWasFresh = false
+    private var localUnavailableSince: Date?
+    private var lastObserverRecovery: Date?
     private var token: String?
     private var lastRequest: Date?
     private var generation = 0
@@ -851,6 +853,7 @@ final class RunnerPulseState: ObservableObject {
     func restartObserver() {
         guard !restartingObserver else { return }
         restartingObserver = true
+        lastObserverRecovery = Date()
         observerMessage = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let message: String
@@ -894,6 +897,17 @@ final class RunnerPulseState: ObservableObject {
         )
         lastLocalPollWasFresh = currentFresh
         localSnapshots = current
+        let now = Date()
+        if currentFresh {
+            localUnavailableSince = nil
+        } else {
+            if localUnavailableSince == nil { localUnavailableSince = now }
+            // Recover only the observer, with backoff; never restart CI workers.
+            if let since = localUnavailableSince, now.timeIntervalSince(since) >= 15,
+               lastObserverRecovery.map({ now.timeIntervalSince($0) >= 300 }) ?? true {
+                restartObserver()
+            }
+        }
         PulseTelemetry.record("runnerpulse-local", metrics: ["snapshot_count": Double(current.count), "fresh_count": Double(current.filter { $0.isFresh() }.count)], state: currentFresh ? "fresh" : "stale", interval: 15)
         // Refresh immediately when the last live local heartbeat disappears,
         // rather than waiting for the next slow GitHub polling interval.
@@ -1031,12 +1045,20 @@ private struct SimpleJobRow: View {
     var body: some View {
         Button { openGitHub(item.url) } label: {
             HStack(spacing: 8) {
-                Image(systemName: "clock")
-                    .foregroundStyle(.orange)
+                Image(systemName: item.job?.status == "in_progress" ? "play.circle.fill" : "clock")
+                    .foregroundStyle(item.job?.status == "in_progress" ? Color.green : Color.orange)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.repository).font(.system(size: 11, weight: .medium))
                     Text(item.name).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    if let runner = item.runnerName {
+                        Text(runner + " · " + item.branch)
+                            .font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if let step = item.step {
+                        Text(step + (item.progress.map { " · " + $0 } ?? ""))
+                            .font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(2)
+                    }
                     if item.job == nil {
                         Text("Runner non ancora assegnato · tipo non verificato")
                             .font(.system(size: 9)).foregroundStyle(.tertiary)
@@ -1300,6 +1322,10 @@ private struct LocalRunnerCard: View {
             } else if status == "unobserved" {
                 Text("Nessun heartbeat recente · stato non verificato")
                     .font(.system(size: 10)).foregroundStyle(.secondary)
+                if let job = snapshot?.job {
+                    Text("Ultimo job osservato: \(job.originTitle) · \(job.name ?? job.workflow ?? \"Job\")")
+                        .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
+                }
             } else if status == "stopped" {
                 Text("Runner fermato · non disponibile per nuovi job")
                     .font(.system(size: 10)).foregroundStyle(.secondary)
@@ -1354,8 +1380,8 @@ private struct LocalDashboard: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
-                Circle().fill(RunnerPulseStyle.running).frame(width: 6, height: 6)
-                Text("Telemetria locale")
+                Circle().fill(live.isEmpty ? RunnerPulseStyle.warning : RunnerPulseStyle.running).frame(width: 6, height: 6)
+                Text(live.isEmpty ? "Ultima telemetria locale (scaduta)" : "Telemetria locale")
                     .font(.system(size: 11, weight: .semibold))
                 Spacer()
                 Text("\(live.count)/\(RunnerPulseLocalPolicy.runnerIDs(snapshots).count) osservati")
@@ -1602,7 +1628,7 @@ private struct RunnerPulsePanel: View {
                 .padding(.vertical, 9)
                 Divider()
             }
-            if state.hasLocalTelemetry {
+            if state.hasLocalTelemetry || (!state.localSnapshots.isEmpty && !state.configured) {
                 LocalDashboard(snapshots: state.localSnapshots, state: state)
             } else if !state.configured {
                 VStack(alignment: .leading, spacing: 12) {
