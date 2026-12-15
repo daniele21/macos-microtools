@@ -366,9 +366,9 @@ test-pulsehub: | bin
 LINKEDINPULSE_APP = bin/LinkedInPulse.app
 LINKEDINPULSE_INSTALL = $(HOME)/.local/opt/LinkedInPulse.app
 
-$(LINKEDINPULSE_APP)/Contents/MacOS/LinkedInPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/linkedinpulse/linkedinpulse.swift tools/linkedinpulse/Info.plist Makefile | bin
+$(LINKEDINPULSE_APP)/Contents/MacOS/LinkedInPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/shared/PulseWebPanel.swift tools/linkedinpulse/linkedinpulse.swift tools/linkedinpulse/Info.plist Makefile | bin
 	mkdir -p "$(LINKEDINPULSE_APP)/Contents/MacOS"
-	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework WebKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/linkedinpulse/linkedinpulse.swift -o "$@"
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework WebKit tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/shared/PulseWebPanel.swift tools/linkedinpulse/linkedinpulse.swift -o "$@"
 	cp tools/linkedinpulse/Info.plist "$(LINKEDINPULSE_APP)/Contents/Info.plist"
 	codesign --force --sign - "$(LINKEDINPULSE_APP)"
 
@@ -407,9 +407,9 @@ uninstall: uninstall-linkedinpulse
 
 # WhatsPulse: experimental opt-in native WhatsApp Web wrapper.
 .PHONY: build-whatspulse install-whatspulse refresh-whatspulse test-whatspulse uninstall-whatspulse
-bin/WhatsPulse.app/Contents/MacOS/WhatsPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/whatspulse/whatspulse.swift tools/whatspulse/Info.plist Makefile | bin
+bin/WhatsPulse.app/Contents/MacOS/WhatsPulse: tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/shared/PulseWebPanel.swift tools/whatspulse/whatspulse.swift tools/whatspulse/Info.plist Makefile | bin
 	mkdir -p bin/WhatsPulse.app/Contents/MacOS
-	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework WebKit -framework UserNotifications tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework WebKit -framework UserNotifications tools/shared/PulseTelemetry.swift $(PULSE_MENU_UI) tools/shared/PulseWebPanel.swift tools/whatspulse/whatspulse.swift -o bin/WhatsPulse.app/Contents/MacOS/WhatsPulse
 	cp tools/whatspulse/Info.plist bin/WhatsPulse.app/Contents/Info.plist
 	codesign --force --sign - bin/WhatsPulse.app
 

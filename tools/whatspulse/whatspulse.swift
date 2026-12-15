@@ -45,6 +45,8 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
     private let status = NSTextField(labelWithString: "Ready")
     private let progress = NSProgressIndicator()
     private var progressObservation: NSKeyValueObservation?
+    private var titleObservation: NSKeyValueObservation?
+    private var samplePending = false
     private var started = false
     private var failed = false
     private var monitorTimer: Timer?
@@ -79,6 +81,15 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
         web.translatesAutoresizingMaskIntoConstraints = false
         return web
     }()
+
+    private lazy var webPanel = PulseWebPanel(content: webView)
+
+    func panelDidShow() {
+        webPanel.didShow()
+        sampleUnread()
+    }
+
+    func panelWillClose() { webPanel.willClose() }
 
     override func loadView() {
         let root = NSView()
@@ -135,6 +146,9 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
         ])
         view = root
         applyCompactMode()
+        titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.sampleUnread() }
+        }
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] _, change in
             let value = change.newValue ?? 0
             DispatchQueue.main.async { [weak self] in
@@ -199,13 +213,15 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
     private func resetSignal() {
         monitorGeneration += 1
         sampleInFlight = false
+        samplePending = false
         unread = nil
         onUnread?(nil)
     }
 
     func sampleUnread() {
-        guard started, !failed, !webView.isLoading, !sampleInFlight,
+        guard started, !failed, !webView.isLoading,
               let url = webView.url, NavigationPolicy.isWhatsApp(url) else { return }
+        if sampleInFlight { samplePending = true; return }
         sampleInFlight = true
         let generation = monitorGeneration
         // No chat/message text, contact names, session data or internal APIs.
@@ -214,6 +230,9 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
             DispatchQueue.main.async {
                 guard let self, self.monitorGeneration == generation else { return }
                 self.sampleInFlight = false
+                let pending = self.samplePending
+                self.samplePending = false
+                defer { if pending { self.sampleUnread() } }
                 guard !self.failed, let url = self.webView.url, NavigationPolicy.isWhatsApp(url) else { return }
                 let value = result as? [String: Any]
                 let next = UnreadSignal.count(title: value?["title"] as? String ?? "", ready: value?["ready"] as? Bool ?? false)
@@ -358,7 +377,7 @@ private final class WhatsPulseViewController: NSViewController, WKNavigationDele
 }
 
 @MainActor
-private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSPopoverDelegate {
     private var item: NSStatusItem!
     private let popover = NSPopover()
     private let controller = WhatsPulseViewController()
@@ -371,6 +390,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
             button.target = self
             button.action = #selector(toggle)
         }
+        PulseWebPanel.installEditMenu()
+        popover.delegate = self
         popover.behavior = .transient
         popover.animates = false
         UNUserNotificationCenter.current().delegate = self
@@ -420,11 +441,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotifica
         popover.contentViewController = controller
         resizePopover()
         controller.startIfNeeded()
-        controller.sampleUnread()
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
     }
+
+    func popoverDidShow(_ notification: Notification) { controller.panelDidShow() }
+    func popoverWillClose(_ notification: Notification) { controller.panelWillClose() }
+    func popoverDidClose(_ notification: Notification) { controller.sampleUnread() }
 }
 
 // Hold an advisory lock for the entire app lifetime. The kernel releases it
@@ -472,6 +495,12 @@ struct WhatsPulse {
             precondition(!UnreadSignal.shouldNotify(previous: nil, current: 2, panelVisible: false))
             precondition(!UnreadSignal.shouldNotify(previous: 1, current: 2, panelVisible: true))
             precondition(!UnreadSignal.shouldNotify(previous: 2, current: 2, panelVisible: false))
+            for (key, flags, expected) in [("v", NSEvent.ModifierFlags.command, "paste:"), ("c", .command, "copy:"), ("x", .command, "cut:"), ("a", .command, "selectAll:"), ("z", .command, "undo:"), ("Z", [.command, .shift], "redo:")] {
+                precondition(PulseWebPanel.editAction(characters: key, modifiers: flags) == Selector((expected)))
+            }
+            precondition(PulseWebPanel.editAction(characters: "v", modifiers: [.command, .option]) == nil)
+            precondition(PulseWebPanel.editAction(characters: "v", modifiers: []) == nil)
+            precondition(PulseWebPanel.editAction(characters: "r", modifiers: [.command, .shift]) == nil)
             let testLock = FileManager.default.temporaryDirectory.appendingPathComponent("whatspulse-lock-" + UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: testLock) }
             let first = try! WhatsPulseInstance.acquire(at: testLock)!
