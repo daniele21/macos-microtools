@@ -13,7 +13,8 @@ enum PulseUI {
 
 
 // Single entry point for all menu extras. The tool supplies semantic content,
-// never its own padding. Fit live content rather than reserving empty digit slots.
+// never its own padding. Fit live content by default; opt into stable slots for
+// rapidly changing metrics that must not move neighboring status items.
 // A passive drawing view bypasses native image/title insets for colored content.
 enum PulseMenuBar {
     static let side: CGFloat = 2
@@ -108,6 +109,60 @@ enum PulseMenuBar {
         }
         if title.length > 0 { title.draw(at: geometry.titleOrigin) }
     }
+    // An opt-in fixed text slot with one or two independently drawn rows.
+    // Reserve the reference width, never the instantaneous metric width. Tools
+    // provide a bounded semantic label and reference, not a point/padding value.
+    struct StableRows {
+        let values: [String]
+        let reference: String
+        init(_ values: [String], reference: String) {
+            precondition((1...2).contains(values.count) && !reference.isEmpty)
+            self.values = values; self.reference = reference
+        }
+        private let baseSize: CGFloat = 9
+        func height(percent: Int) -> CGFloat {
+            values.count == 2 ? min(22, ceil(22 * PulseMenuBar.sizeFactor(percent))) : PulseMenuBar.scaledHeight(percent)
+        }
+        func font(percent: Int) -> NSFont {
+            let requested = baseSize * PulseMenuBar.sizeFactor(percent)
+            let initial = NSFont.monospacedSystemFont(ofSize: requested, weight: .medium)
+            let measured = NSAttributedString(string: reference, attributes: [.font: initial]).size().height
+            let allowed = height(percent: percent) / CGFloat(values.count) - 0.5
+            return NSFont.monospacedSystemFont(ofSize: requested * min(1, allowed / max(1, measured)), weight: .medium)
+        }
+        func width(percent: Int) -> CGFloat {
+            let base = NSFont.monospacedSystemFont(ofSize: baseSize, weight: .medium)
+            return ceil(NSAttributedString(string: reference, attributes: [.font: base]).size().width * PulseMenuBar.sizeFactor(percent))
+        }
+        func attributed(_ value: String, percent: Int, color: NSColor) -> NSAttributedString {
+            NSAttributedString(string: value, attributes: [.font: font(percent: percent), .foregroundColor: color])
+        }
+    }
+    static func stableWidth(_ rows: StableRows, icon: CGFloat = 0, percent: Int = 100) -> CGFloat {
+        contentWidth(text: rows.width(percent: percent), icon: icon) + nativeInsets
+    }
+    fileprivate static func drawStable(in bounds: NSRect, icon: NSImage?, rows: StableRows,
+                                   padding: CGFloat, percent: Int, color: NSColor) {
+        let stackHeight = min(bounds.height, rows.height(percent: percent))
+        let geometry = layout(in: bounds, iconSize: icon?.size,
+                              titleSize: NSSize(width: rows.width(percent: percent), height: stackHeight),
+                              iconSlot: icon == nil ? 0 : scaledIconWidth(percent), padding: padding, percent: percent)
+        if let icon = icon, let rect = geometry.iconRect {
+            icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+        }
+        let slot = NSRect(x: geometry.titleOrigin.x, y: bounds.midY - stackHeight / 2,
+                          width: rows.width(percent: percent), height: stackHeight)
+        let rowHeight = slot.height / CGFloat(rows.values.count)
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: slot).addClip()
+        for (index, value) in rows.values.enumerated() {
+            let title = rows.attributed(value, percent: percent, color: color)
+            let size = title.size()
+            let centerY = slot.maxY - (CGFloat(index) + 0.5) * rowHeight
+            title.draw(at: NSPoint(x: slot.maxX - size.width, y: centerY - size.height / 2))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
     static func symbol(_ name: String, pointSize: CGFloat = 12) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: pointSize, weight: .medium))
@@ -115,10 +170,14 @@ enum PulseMenuBar {
     static func image(symbol: String, label: String, width: CGFloat) -> NSImage {
         image(icon: self.symbol(symbol), title: text(label), width: width)
     }
-    static func image(icon: NSImage?, title: NSAttributedString, width: CGFloat, percent: Int = 100) -> NSImage {
-        let canvas = NSSize(width: max(1, width - nativeInsets), height: scaledHeight(percent))
+    static func image(icon: NSImage?, title: NSAttributedString, width: CGFloat, percent: Int = 100, rows: StableRows? = nil) -> NSImage {
+        let canvas = NSSize(width: max(1, width - nativeInsets), height: rows?.height(percent: percent) ?? scaledHeight(percent))
         let image = NSImage(size: canvas, flipped: false) { rect in
-            draw(in: rect, icon: icon, title: title, padding: 0, percent: percent)
+            if let rows = rows {
+                drawStable(in: rect, icon: icon, rows: rows, padding: 0, percent: percent, color: .black)
+            } else {
+                draw(in: rect, icon: icon, title: title, padding: 0, percent: percent)
+            }
             return true
         }
         image.isTemplate = true
@@ -139,11 +198,17 @@ enum PulseMenuBar {
     static func apply(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString, metric: Double? = nil, unread: Bool = false) {
         submit(item, content: .init(icon: icon, title: title, native: .template, metric: metric, unread: unread))
     }
-    private static func applyTemplate(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString, percent: Int = 100) {
+    static func apply(_ item: NSStatusItem, rows: StableRows, icon: NSImage? = nil, metric: Double? = nil) {
+        submit(item, content: .init(icon: icon, title: text(rows.values.joined(separator: " ")), native: .template,
+                                    metric: metric, stableRows: rows))
+    }
+    private static func applyTemplate(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString, percent: Int = 100,
+                                      rows: StableRows? = nil) {
         let title = scaledTitle(title, percent: percent)
-        let w = nativeWidth([title], icon: icon == nil ? 0 : scaledIconWidth(percent))
+        let slot = icon == nil ? 0 : scaledIconWidth(percent)
+        let w = rows.map { stableWidth($0, icon: slot, percent: percent) } ?? nativeWidth([title], icon: slot)
         resize(item, width: w)
-        applyImage(item.button, image(icon: icon, title: title, width: w, percent: percent))
+        applyImage(item.button, image(icon: icon, title: title, width: w, percent: percent, rows: rows))
     }
 
     private static func scaledNativeIcon(_ source: NSImage, percent: Int) -> NSImage {
@@ -193,9 +258,10 @@ enum PulseMenuBar {
     }
     private static func applyColored(_ item: NSStatusItem, icon: NSImage?, title: NSAttributedString,
                                      style: PulseAppearanceStyle = .init(), tintOriginal: Bool = false,
-                                     accent: String? = nil, unread: Bool = false, percent: Int = 100) {
+                                     accent: String? = nil, unread: Bool = false, percent: Int = 100, rows: StableRows? = nil) {
         let title = scaledTitle(title, percent: percent)
-        resize(item, width: nativeWidth([title], icon: icon == nil ? 0 : scaledIconWidth(percent)))
+        let slot = icon == nil ? 0 : scaledIconWidth(percent)
+        resize(item, width: rows.map { stableWidth($0, icon: slot, percent: percent) } ?? nativeWidth([title], icon: slot))
         guard let button = item.button else { return }
         button.title = ""
         button.image = nil
@@ -209,6 +275,7 @@ enum PulseMenuBar {
             button.addSubview(view, positioned: .below, relativeTo: nil)
         }
         view.title = title
+        view.rows = rows
         view.icon = icon
         view.style = style
         view.tintOriginal = tintOriginal
@@ -226,6 +293,7 @@ enum PulseMenuBar {
         var preserveSymbol = false
         var metric: Double? = nil
         var unread = false
+        var stableRows: StableRows? = nil
     }
 
     private static func submit(_ item: NSStatusItem, content: Content) {
@@ -239,7 +307,7 @@ enum PulseMenuBar {
         let style = configured.resolved(metric: content.metric).visualStyle
         if style == .init() {
             switch content.native {
-            case .template: applyTemplate(item, icon: content.icon, title: content.title, percent: percent)
+            case .template: applyTemplate(item, icon: content.icon, title: content.title, percent: percent, rows: content.stableRows)
             case .colored: applyColored(item, icon: content.icon, title: content.title, percent: percent)
             case .icon:
                 if let source = content.icon {
@@ -256,16 +324,17 @@ enum PulseMenuBar {
         switch style.mode {
         case .native: break
         case .icon:
-            if icon == nil { icon = symbol(descriptor?.symbol ?? "app") }
+            if icon == nil { icon = symbol(descriptor?.symbol ?? "app") ?? symbol("app") }
             if icon != nil { title = NSAttributedString(string: "") }
         case .value:
             if title.length > 0 { icon = nil }
         case .both:
-            if icon == nil { icon = symbol(descriptor?.symbol ?? "app") }
+            if icon == nil { icon = symbol(descriptor?.symbol ?? "app") ?? symbol("app") }
         }
         applyColored(item, icon: icon, title: title, style: style,
                      tintOriginal: content.native == .template,
-                     accent: descriptor?.accent, unread: content.unread && title.length == 0, percent: percent)
+                     accent: descriptor?.accent, unread: content.unread && title.length == 0, percent: percent,
+                     rows: title.length > 0 ? content.stableRows : nil)
     }
 
     fileprivate static func color(_ hex: String?) -> NSColor? {
@@ -278,6 +347,7 @@ enum PulseMenuBar {
 // Draw directly in its bounds so AppKit's cell does not add another inset.
 private final class PulseMenuContentView: NSView {
     var title = NSAttributedString(string: "")
+    var rows: PulseMenuBar.StableRows?
     var icon: NSImage?
     var style = PulseAppearanceStyle()
     var tintOriginal = false
@@ -295,7 +365,7 @@ private final class PulseMenuContentView: NSView {
         var foreground = (superview as? NSStatusBarButton)?.contentTintColor ?? NSColor.labelColor
         if style.background != .none {
             // Keep the existing horizontal inset; the background does not add width.
-            let height = min(bounds.height, PulseMenuBar.scaledHeight(percent))
+            let height = min(bounds.height, rows?.height(percent: percent) ?? PulseMenuBar.scaledHeight(percent))
             let rect = NSRect(x: bounds.minX, y: bounds.midY - height / 2,
                               width: bounds.width, height: height)
             let radius = style.shape == .pill ? rect.height / 2 : 4
@@ -330,7 +400,12 @@ private final class PulseMenuContentView: NSView {
             tinted.isTemplate = false
             renderedIcon = tinted
         }
-        PulseMenuBar.draw(in: bounds, icon: renderedIcon, title: renderedTitle, padding: PulseMenuBar.side, percent: percent)
+        if let rows = rows {
+            PulseMenuBar.drawStable(in: bounds, icon: renderedIcon, rows: rows, padding: PulseMenuBar.side,
+                                    percent: percent, color: PulseMenuBar.color(style.textColor) ?? foreground)
+        } else {
+            PulseMenuBar.draw(in: bounds, icon: renderedIcon, title: renderedTitle, padding: PulseMenuBar.side, percent: percent)
+        }
         if unread {
             // When the user hides the numeric unread label, keep its signal
             // as a compact dot without reserving any additional width.

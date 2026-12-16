@@ -78,4 +78,16 @@ expect(connections.map(\.scope) == [.internet, .local, .local], "IPv4 and IPv6 l
 expect(connections[1].proto == "UDP" && connections[1].state.isEmpty && connections[2].pid == 43, "Reset descriptor fields")
 expect(NetworkConnection.classify(remote: "[::ffff:192.168.0.1]:80") == .local, "Mapped IPv6 scope")
 expect(NetworkConnection.classify(remote: "*:80") == .unknown, "Unknown endpoint")
+// Menu labels stay bounded across all unit and rounding transitions.
+let rates: [(Double?, String)] = [(nil, "—"), (0, "0B"), (999, "999B"), (999.5, "1.0K"),
+                                 (2400, "2.4K"), (999499, "999K"), (999500, "1.0M"),
+                                 (99_950_000, "100M"), (1e9, "1.0G"), (1e12, "1.0T"),
+                                 (.infinity, "—"), (.nan, "—"), (-1, "—"), (.greatestFiniteMagnitude, "999E+")]
+for (rate, expected) in rates {
+    expect(NetworkMenuRate.label(rate) == expected, "Incorrect bounded label for \(String(describing: rate))")
+    let sample = rate.map { NetworkRate(download: $0, upload: $0) }
+    let lines = NetworkMenuRate.lines(sample)
+    expect(lines.count == 2 && lines.allSatisfy { $0.count == 7 }, "Menu row size changed")
+    expect(NetworkMenuRate.lines(sample, combined: true).first?.count == 7, "Combined row size changed")
+}
 print("NetworkPulse core: interface/process deltas, VPN scope, counter reset/wrap, suspension, nettop/lsof parsers passed")

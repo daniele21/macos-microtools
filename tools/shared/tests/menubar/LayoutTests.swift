@@ -86,6 +86,52 @@ struct PulseMenuLayoutTests {
         let smallIcon = item.length
         PulseMenuBar.render(item, content: iconPayload, id: "displaypulse", style: .init(), percent: 125)
         precondition(smallIcon < PulseMenuBar.iconOnlyWidth(icon) && item.length > PulseMenuBar.iconOnlyWidth(icon))
-        print("Shared menu layout: native, colored, custom styles, scaling, icon-only, value-only and badge tests passed")
+        // A live metric changing by orders of magnitude must not move neighbors.
+        let reference = PulseAppearanceItem.networkRateReference
+        let samples = [["↓    0B", "↑    0B"], ["↓  2.4M", "↑  128K"],
+                       ["↓ 999E+", "↑ 99.9G"], ["↓     —", "↑     —"]]
+        var nativeWidths: [CGFloat] = []
+        let plain = PulseAppearanceStyle()
+        let coloredRows = PulseAppearanceStyle(textColor: "34D399", backgroundColor: "123456", background: .tint)
+        for percent in [75, 100, 125] {
+            let baseline = PulseMenuBar.StableRows(samples[0], reference: reference)
+            let reserved = PulseMenuBar.stableWidth(baseline, percent: percent)
+            nativeWidths.append(reserved)
+            for var style in [plain, coloredRows] {
+                for mode in [PulseAppearanceMode.native, .value, .both, .icon] {
+                    style.mode = mode
+                    let iconSlot: CGFloat = mode == .both || mode == .icon ? PulseMenuBar.scaledIconWidth(percent) : 0
+                    let expected = mode == .icon ? PulseMenuBar.nativeInsets + iconSlot : PulseMenuBar.stableWidth(baseline, icon: iconSlot, percent: percent)
+                    for sample in samples {
+                        let rows = PulseMenuBar.StableRows(sample, reference: reference)
+                        let content = PulseMenuBar.Content(icon: nil, title: PulseMenuBar.text(sample.joined(separator: " ")),
+                                                           native: .template, metric: 1, stableRows: rows)
+                        PulseMenuBar.render(item, content: content, id: "networkpulse", style: style, percent: percent)
+                        precondition(item.length == expected, "Stable width changed with live value or appearance")
+                        for value in sample {
+                            let label = rows.attributed(value, percent: percent, color: .white)
+                            precondition(label.size().width <= rows.width(percent: percent))
+                            precondition(label.size().height <= rows.height(percent: percent) / 2 + 0.5)
+                        }
+                    }
+                }
+            }
+            PulseMenuBar.render(item, content: .init(icon: nil, title: PulseMenuBar.text("↓ 2.4M ↑ 128K"), native: .template, stableRows: baseline),
+                                id: "networkpulse", style: plain, percent: percent)
+            precondition(item.button?.image?.size.width == reserved - PulseMenuBar.nativeInsets)
+            precondition(item.button?.image?.size.height == baseline.height(percent: percent))
+            // Single-row alternate layout uses the same reserved width.
+            let short = PulseMenuBar.StableRows(["↕    0B"], reference: reference)
+            let long = PulseMenuBar.StableRows(["↕ 999E+"], reference: reference)
+            precondition(PulseMenuBar.stableWidth(short, percent: percent) == reserved)
+            precondition(PulseMenuBar.stableWidth(long, percent: percent) == reserved)
+        }
+        precondition(nativeWidths[0] < nativeWidths[1] && nativeWidths[1] < nativeWidths[2])
+        // Transitioning back to a normal one-line auto-fit payload clears the stable slot.
+        PulseMenuBar.apply(item, symbol: "message", label: "0")
+        precondition(item.length == width)
+        PulseMenuBar.apply(item, symbol: "message", label: "1000 W")
+        precondition(item.length == PulseMenuBar.width(["1000 W"]))
+        print("Shared menu layout: native, colored, custom styles, scaling, icon-only, value-only badge and stable-row tests passed")
     }
 }

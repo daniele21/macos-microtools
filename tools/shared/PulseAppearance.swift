@@ -131,7 +131,9 @@ struct PulseAppearanceItem: Identifiable {
     let sample: String
     let accent: String
     let nativeHasIcon: Bool
+    var stableReference: String? = nil
 
+    static let networkRateReference = "↓ 999.9K"
     static let known: [PulseAppearanceItem] = [
         .init(id: "menumeter", name: "SystemPulse", symbol: "cpu", sample: "24%  8%  67%", accent: "60A5FA", nativeHasIcon: false),
         .init(id: "powerpulse", name: "PowerPulse", symbol: "bolt", sample: "12 W", accent: "34D399", nativeHasIcon: true),
@@ -140,7 +142,7 @@ struct PulseAppearanceItem: Identifiable {
         .init(id: "llmpulse.claude", name: "LLMPulse · Claude", symbol: "sparkle", sample: "64%", accent: "FB923C", nativeHasIcon: true),
         .init(id: "llmpulse.antigravity", name: "LLMPulse · Antigravity", symbol: "sparkles", sample: "91%", accent: "A78BFA", nativeHasIcon: true),
         .init(id: "llmpulse.korgis", name: "LLMPulse · Korgis", symbol: "cpu", sample: "", accent: "A78BFA", nativeHasIcon: true),
-        .init(id: "networkpulse", name: "NetworkPulse", symbol: "arrow.down.arrow.up", sample: "↓ 2.4 MB/s ↑ 128 KB/s", accent: "34D399", nativeHasIcon: true),
+        .init(id: "networkpulse", name: "NetworkPulse", symbol: "arrow.down.arrow.up", sample: "↓  2.4M\n↑  128K", accent: "34D399", nativeHasIcon: false, stableReference: networkRateReference),
         .init(id: "portpulse", name: "PortPulse", symbol: "network", sample: "3", accent: "38BDF8", nativeHasIcon: true),
         .init(id: "runnerpulse", name: "RunnerPulse", symbol: "server.rack", sample: "2/4", accent: "A78BFA", nativeHasIcon: true),
         .init(id: "displaypulse", name: "DisplayPulse", symbol: "sun.max.fill", sample: "", accent: "FACC15", nativeHasIcon: true),

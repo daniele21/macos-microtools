@@ -331,18 +331,28 @@ struct PulseAppearanceView: View {
             (style.mode == .value && item.sample.isEmpty) ||
             (style.mode == .native && (item.nativeHasIcon || style.symbol != nil))
         let showText = style.mode != .icon && !item.sample.isEmpty
+        let rows = item.stableReference.map { PulseMenuBar.StableRows(item.sample.components(separatedBy: "\n"), reference: $0) }
+        let height = showText ? rows?.height(percent: percent) ?? PulseMenuBar.scaledHeight(percent) : PulseMenuBar.scaledHeight(percent)
         return HStack(spacing: PulseMenuBar.gap) {
             if showIcon {
                 Image(systemName: style.symbol ?? item.symbol).font(.system(size: PulseMenuBar.scaledIconWidth(percent), weight: .medium))
                     .frame(width: PulseMenuBar.scaledIconWidth(percent))
                     .foregroundColor(color(style.iconColor, fallback: auto))
             }
-            if showText {
+            if showText, let rows = rows {
+                VStack(alignment: .trailing, spacing: 0) {
+                    ForEach(rows.values.indices, id: \.self) { i in
+                        Text(rows.values[i]).font(.system(size: rows.font(percent: percent).pointSize, weight: .medium, design: .monospaced))
+                            .lineLimit(1).frame(height: height / CGFloat(rows.values.count))
+                    }
+                }.frame(width: rows.width(percent: percent), alignment: .trailing)
+                    .foregroundColor(color(style.textColor, fallback: auto))
+            } else if showText {
                 Text(item.sample).font(.system(size: PulseMenuBar.scaledFontSize(percent), weight: .medium).monospacedDigit())
                     .foregroundColor(color(style.textColor, fallback: auto))
             }
-        }.padding(.horizontal, PulseMenuBar.side).frame(height: PulseMenuBar.scaledHeight(percent))
+        }.padding(.horizontal, PulseMenuBar.side).frame(height: height)
             .background(style.background == .none ? Color.clear : background.opacity(style.background == .tint ? 0.22 : 1))
-            .cornerRadius(style.shape == .pill ? PulseMenuBar.scaledHeight(percent) / 2 : 4)
+            .cornerRadius(style.shape == .pill ? height / 2 : 4)
     }
 }

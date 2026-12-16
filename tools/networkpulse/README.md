@@ -22,6 +22,10 @@ To restore the hidden menu while the process is running, reopen the installed ap
 
 Monitoring continues in the background while hidden; quitting or stopping in PulseHub stops collection. History recording can be paused independently.
 
+## Stable compact menu item
+
+The default menu displays download and upload stacked in two fixed-width, monospaced rows (B/K/M/G are decimal bytes per second; larger units are supported). The live values never resize the menu item, including zero and unavailable readings. The shared PulseUI renderer reserves a text slot and applies the same padding, color rules and appearance scale as other tools; the explicit icon-only and icon+value appearance modes may use different widths, while the optional single-row combined display uses the same reserved text width. Repeated samples within any one configuration preserve the width. Full rates with units remain in the tooltip and popover.
+
 ## Monitoring model
 
 - Interface counters are sampled independently of UI visibility. Physical-interface totals avoid adding VPN tunnel traffic a second time; virtual interfaces and loopback are not a second source of total bytes. Individual interface measurements remain useful for troubleshooting.

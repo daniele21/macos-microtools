@@ -456,11 +456,10 @@ private final class NetworkPulseApp: NSObject, NSApplicationDelegate {
     }
     private func updateMenu() {
         let rate = snapshot?.total?.rate
-        let label: String
-        if let rate = rate {
-            label = compact ? NetworkFormatting.rate(rate.download + rate.upload) : "↓" + NetworkFormatting.rate(rate.download, compact: true) + " ↑" + NetworkFormatting.rate(rate.upload, compact: true)
-        } else { label = "↓— ↑—" }
-        PulseMenuBar.apply(item, symbol: "arrow.down.arrow.up", label: label, metric: rate.map { ($0.download + $0.upload) / 1_000_000 })
+        let rows = PulseMenuBar.StableRows(NetworkMenuRate.lines(rate, combined: compact), reference: PulseAppearanceItem.networkRateReference)
+        // Direction glyphs already identify the metric; .icon/.both and custom
+        // symbols remain available through the shared PulseAppearance renderer.
+        PulseMenuBar.apply(item, rows: rows, metric: rate.map { ($0.download + $0.upload) / 1_000_000 })
         let exact = rate.map { "Download " + NetworkFormatting.rate($0.download) + " · Upload " + NetworkFormatting.rate($0.upload) } ?? "Traffic unavailable"
         item.button?.toolTip = "NetworkPulse · " + exact; item.button?.setAccessibilityLabel("NetworkPulse · " + exact)
     }

@@ -41,6 +41,31 @@ struct NetworkRate: Equatable {
     static let zero = Self(download: 0, upload: 0)
 }
 
+// Decimal byte/s labels bounded to five characters, independent of locale.
+// A missing sample is not zero. Promote at rounding boundaries rather than
+// showing e.g. 1000K, and keep extreme values within the reserved glyph slot.
+enum NetworkMenuRate {
+    static func label(_ rate: Double?) -> String {
+        guard var amount = rate, amount.isFinite, amount >= 0 else { return "—" }
+        let units = ["B", "K", "M", "G", "T", "P", "E"]
+        var index = 0
+        while amount >= 999.5 && index < units.count - 1 { amount /= 1000; index += 1 }
+        if amount >= 999.5 { return "999E+" }
+        let tenths = Int((amount * 10).rounded())
+        let number = index > 0 && tenths < 1000
+            ? "\(tenths / 10).\(tenths % 10)" : String(Int(amount.rounded()))
+        return number + units[index]
+    }
+    static func lines(_ rate: NetworkRate?, combined: Bool = false) -> [String] {
+        func row(_ direction: String, _ amount: Double?) -> String {
+            let value = label(amount)
+            return direction + " " + String(repeating: " ", count: max(0, 5 - value.count)) + value
+        }
+        if combined { return [row("↕", rate.map { $0.download + $0.upload })] }
+        return [row("↓", rate?.download), row("↑", rate?.upload)]
+    }
+}
+
 enum NetworkInterfaceKind: String {
     case physical, tunnel, virtual, loopback
     static func classify(_ name: String) -> Self {
