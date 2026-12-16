@@ -60,6 +60,8 @@ precondition(updated == config)
 precondition(PulseAppearanceStyle.rgb("GGGGGG") == nil)
 precondition(PulseAppearanceStyle.rgb("FFFFFF")?.0 == 1)
 precondition(PulseAppearanceItem.items(toolID: "llmpulse", name: "LLMPulse", symbol: "brain").count == 4)
+precondition(PulseAppearanceItem.item("networkpulse").name == "NetworkPulse")
+precondition(PulseAppearanceMetric.forItem("networkpulse")?.unit == "MB/s")
 precondition(PulseAppearanceItem.items(toolID: "future", name: "Future", symbol: "app").first?.id == "future")
 try Data("bad json".utf8).write(to: file)
 do { _ = try PulseAppearanceStore.load(from: file); fatalError("Corruption accepted") } catch {}

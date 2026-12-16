@@ -1,0 +1,26 @@
+name: NetworkPulse
+on:
+  pull_request:
+    paths:
+      - 'tools/networkpulse/**'
+      - 'tools/shared/**'
+      - 'tools/pulsehub/**'
+      - 'Makefile'
+      - '.github/workflows/networkpulse.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/networkpulse/**'
+      - 'tools/shared/**'
+      - 'tools/pulsehub/**'
+      - 'Makefile'
+      - '.github/workflows/networkpulse.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test-networkpulse test-pulsehub test-pulse-appearance test-menubar-contract test-menubar-layout

@@ -68,6 +68,7 @@ struct PulseAppearanceMetric {
     var defaultRule: PulseAppearanceRule { .init(first: first, second: second) }
     static func forItem(_ id: String) -> Self? {
         switch id {
+        case "networkpulse": return .init(title: "Combined network throughput", unit: "MB/s", max: 10000, sample: 2.5, first: 10, second: 100)
         case "powerpulse": return .init(title: "Internal power", unit: "W", max: 1000, sample: 12, first: 10, second: 25)
         case "thermalpulse": return .init(title: "Highest CPU/GPU temperature", unit: "°C", max: 150, sample: 48, first: 65, second: 85)
         case "menumeter": return .init(title: "CPU utilization", unit: "%", max: 100, sample: 24, first: 50, second: 80)
@@ -139,6 +140,7 @@ struct PulseAppearanceItem: Identifiable {
         .init(id: "llmpulse.claude", name: "LLMPulse · Claude", symbol: "sparkle", sample: "64%", accent: "FB923C", nativeHasIcon: true),
         .init(id: "llmpulse.antigravity", name: "LLMPulse · Antigravity", symbol: "sparkles", sample: "91%", accent: "A78BFA", nativeHasIcon: true),
         .init(id: "llmpulse.korgis", name: "LLMPulse · Korgis", symbol: "cpu", sample: "", accent: "A78BFA", nativeHasIcon: true),
+        .init(id: "networkpulse", name: "NetworkPulse", symbol: "arrow.down.arrow.up", sample: "↓ 2.4 MB/s ↑ 128 KB/s", accent: "34D399", nativeHasIcon: true),
         .init(id: "portpulse", name: "PortPulse", symbol: "network", sample: "3", accent: "38BDF8", nativeHasIcon: true),
         .init(id: "runnerpulse", name: "RunnerPulse", symbol: "server.rack", sample: "2/4", accent: "A78BFA", nativeHasIcon: true),
         .init(id: "displaypulse", name: "DisplayPulse", symbol: "sun.max.fill", sample: "", accent: "FACC15", nativeHasIcon: true),

@@ -556,10 +556,10 @@ test-pulse-telemetry: | bin
 .PHONY: test-macos-target
 test-macos-target:
 	@set -e; for arch in arm64 x86_64; do \
-		plan="$$( $(MAKE) -n -B HOST_OS=Darwin MACOS_ARCH=$$arch SWIFTC=__pulse_swiftc__ build-menumeter bin/TerminalClip.app/Contents/MacOS/TerminalClip build-runnerpulse build-displaypulse build-portpulse build-llmpulse build-pulsehub build-linkedinpulse build-whatspulse build-thermalpulse build-powerpulse )"; \
-		printf '%s\n' "$$plan" | awk -v expected="$$arch-apple-macosx$(MACOS_MIN_VERSION)" '$$1 == "__pulse_swiftc__" { n++; targets=0; for(i=2;i<=NF;i++) if($$i=="-target") { targets++; if($$(i+1)!=expected) bad=1 } if(targets!=1) bad=1 } END { if(n!=12 || bad) { print "Deployment target contract failed: " expected ", compiler invocations=" n > "/dev/stderr"; exit 1 } }'; \
+		plan="$$( $(MAKE) -n -B HOST_OS=Darwin MACOS_ARCH=$$arch SWIFTC=__pulse_swiftc__ build-menumeter bin/TerminalClip.app/Contents/MacOS/TerminalClip build-runnerpulse build-displaypulse build-portpulse build-llmpulse build-pulsehub build-linkedinpulse build-whatspulse build-thermalpulse build-powerpulse build-networkpulse )"; \
+		printf '%s\n' "$$plan" | awk -v expected="$$arch-apple-macosx$(MACOS_MIN_VERSION)" '$$1 == "__pulse_swiftc__" { n++; targets=0; for(i=2;i<=NF;i++) if($$i=="-target") { targets++; if($$(i+1)!=expected) bad=1 } if(targets!=1) bad=1 } END { if(n!=13 || bad) { print "Deployment target contract failed: " expected ", compiler invocations=" n > "/dev/stderr"; exit 1 } }'; \
 	done
-	@echo "Shared macOS deployment target verified for 12 executables on arm64 and x86_64"
+	@echo "Shared macOS deployment target verified for 13 executables on arm64 and x86_64"
 
 .PHONY: test-menubar-contract
 test-menubar-contract: test-macos-target
@@ -575,3 +575,53 @@ test-menubar-layout: | bin
 test-pulse-appearance: | bin
 	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/shared/PulseAppearance.swift tools/shared/tests/appearance/main.swift -o bin/pulse-appearance-tests
 	./bin/pulse-appearance-tests
+
+# NetworkPulse: passive per-user network monitoring, no elevated helper.
+.PHONY: build-networkpulse test-networkpulse install-networkpulse refresh-networkpulse uninstall-networkpulse enable-networkpulse-login disable-networkpulse-login status-networkpulse-login
+NETWORKPULSE_CORE = tools/networkpulse/NetworkCore.swift tools/networkpulse/NetworkCollectors.swift
+NETWORKPULSE_HISTORY = tools/networkpulse/NetworkHistory.swift
+NETWORKPULSE_SQLITE_FLAGS = $(if $(filter Linux,$(HOST_OS)),-I tools/networkpulse/tests/history/SQLite3) -lsqlite3
+NETWORKPULSE_SOURCES = $(PULSE_MENU_UI) tools/shared/PulsePanel.swift $(NETWORKPULSE_CORE) $(NETWORKPULSE_HISTORY) tools/networkpulse/networkpulse.swift
+NETWORKPULSE_APP = bin/NetworkPulse.app
+NETWORKPULSE_INSTALL = $(HOME)/.local/opt/NetworkPulse.app
+
+bin/NetworkPulse.app/Contents/MacOS/NetworkPulse: $(NETWORKPULSE_SOURCES) tools/networkpulse/Info.plist Makefile | bin
+	mkdir -p "$(NETWORKPULSE_APP)/Contents/MacOS"
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Combine -lsqlite3 $(NETWORKPULSE_SOURCES) -o $@
+	cp tools/networkpulse/Info.plist "$(NETWORKPULSE_APP)/Contents/Info.plist"
+	codesign --force --sign - "$(NETWORKPULSE_APP)"
+
+build-networkpulse: bin/NetworkPulse.app/Contents/MacOS/NetworkPulse
+
+test-networkpulse: | bin
+	bash tools/shared/check-swiftui-clt.sh tools/networkpulse/networkpulse.swift
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) $(NETWORKPULSE_CORE) tools/networkpulse/tests/core/main.swift -o bin/networkpulse-core-tests
+	./bin/networkpulse-core-tests
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) $(NETWORKPULSE_SQLITE_FLAGS) $(NETWORKPULSE_HISTORY) tools/networkpulse/tests/history/main.swift -o bin/networkpulse-history-tests
+	./bin/networkpulse-history-tests
+	bash -n tools/networkpulse/login-item.sh
+	@if [ "$(HOST_OS)" = Darwin ]; then $(MAKE) build-networkpulse && plutil -lint "$(NETWORKPULSE_APP)/Contents/Info.plist" && codesign --verify --strict "$(NETWORKPULSE_APP)" && "$(NETWORKPULSE_APP)/Contents/MacOS/NetworkPulse" --smoke; fi
+
+install-networkpulse: build-networkpulse
+	mkdir -p "$(HOME)/.local/opt"
+	ditto "$(NETWORKPULSE_APP)" "$(NETWORKPULSE_INSTALL)"
+
+refresh-networkpulse:
+	$(MAKE) -B build-networkpulse
+	@pkill -x NetworkPulse 2>/dev/null || true
+	$(MAKE) install-networkpulse
+	@open -n "$(NETWORKPULSE_INSTALL)"
+
+enable-networkpulse-login: install-networkpulse
+	bash tools/networkpulse/login-item.sh enable
+
+disable-networkpulse-login:
+	bash tools/networkpulse/login-item.sh disable
+
+status-networkpulse-login:
+	bash tools/networkpulse/login-item.sh status
+
+uninstall-networkpulse: disable-networkpulse-login
+	-pkill -x NetworkPulse 2>/dev/null
+	rm -rf "$(NETWORKPULSE_INSTALL)"
+	@echo "NetworkPulse removed (local history retained)"

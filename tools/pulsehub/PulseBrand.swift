@@ -25,6 +25,7 @@ enum PulseBrand {
         switch id {
         case "menumeter": return action(dark)
         case "displaypulse": return dark ? cyan : color(0x087B99)
+        case "networkpulse": return running(dark)
         case "portpulse": return dark ? violet : color(0x6944BD)
         case "llmpulse": return dark ? color(0xC0ACFF) : color(0x7950BE)
         case "runnerpulse": return running(dark)

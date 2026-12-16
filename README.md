@@ -25,6 +25,7 @@ Most modern macOS utilities suffer from feature creep: multi-gigabyte Electron r
 | [**RunnerPulse**](tools/runnerpulse/) | Monitor GitHub Actions self-hosted runners, workflow jobs, current steps, queue and failures in the menu bar. | MVP (v0.1) |
 | [**DisplayPulse**](tools/displaypulse/) | Hardware DDC/CI brightness test and fallback per-screen software dimmer in the menu bar. | MVP (v0.1; Atlantis hardware probe pending) |
 | [**PortPulse**](tools/portpulse/) | Monitor TCP listening ports, process owners and non-loopback bindings; optional safe SIGTERM after confirmation. | MVP (v0.1) |
+| [**NetworkPulse**](tools/networkpulse/) | Live download/upload, application traffic, connections and local history. | Preview |
 | [**LLMPulse**](tools/llmpulse/) | Track native Codex, Claude Code and Antigravity quota windows and reset countdowns from the macOS menu bar. | MVP (v0.1) |
 
 | [**PulseHub**](tools/pulsehub/) | Desktop launcher for installing, starting, stopping and updating tools discovered on main. | MVP |
@@ -122,6 +123,10 @@ DisplayPulse supports optional m1ddc for real hardware brightness and a built-in
 ## PortPulse
 
 PortPulse runs entirely in the menu bar and polls TCP listeners every 5 seconds. An orange icon identifies non-loopback bindings (not necessarily Internet-accessible). Open its popover to search, filter, copy details or safely request SIGTERM with confirmation and process revalidation. Use `make test-portpulse`, `make install-portpulse`, `make refresh-portpulse`, and `make enable-portpulse-login` to start automatically at GUI login. See [PortPulse](tools/portpulse/README.md) for safety limitations.
+
+## NetworkPulse
+
+Passive network monitoring without root or packet capture. Use `make test-networkpulse`, `make refresh-networkpulse`, and optionally `make enable-networkpulse-login`. See [NetworkPulse](tools/networkpulse/README.md) for collection limits, privacy and validation. PulseHub discovers the tool after it reaches main.
 
 ## Social tools in PulseHub
 
