@@ -122,6 +122,7 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
     private let info = NSTextField(labelWithString: "Connecting…")
     private let probeToggle = NSButton(checkboxWithTitle: "Experimental badge", target: nil, action: nil)
     private var web: WKWebView!
+    private var webPanel: PulseWebPanel!
     private var titleObservation: NSKeyValueObservation?
     private var urlObservation: NSKeyValueObservation?
     private var timer: Timer?
@@ -136,6 +137,8 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         web = WKWebView(frame: .zero, configuration: config)
+        webPanel = PulseWebPanel(content: web)
+        PulseWebPanel.installEditMenu()
         web.navigationDelegate = self
         web.uiDelegate = self
         configureStatus()
@@ -302,10 +305,11 @@ private final class LinkedInPulse: NSObject, NSApplicationDelegate, WKNavigation
         guard let anchor = statusItem.button else { return }
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
         // Only a user click may open the notification page. Preserve login flow.
         if BadgeState.isFeed(web.url) && !web.isLoading { load(notifications) }
     }
+    func popoverDidShow(_ notification: Notification) { webPanel.didShow() }
+    func popoverWillClose(_ notification: Notification) { webPanel.willClose() }
     func popoverDidClose(_ notification: Notification) {
         // Return to the non-reading feed after consulting notifications. Do not
         // leave login, messages, profiles or other user navigation automatically.
