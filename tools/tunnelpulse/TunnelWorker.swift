@@ -4,6 +4,33 @@ import Darwin
 // The guard's stdin is a pipe held only by the UI. EOF (including UI crash)
 // requests shutdown. The official process never inherits the guard's stdin.
 enum TunnelWorker {
+    private static func supportedRunFlags(_ config: TunnelConfig) -> Set<String>? {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: config.binary)
+        probe.arguments = ["run", "--help"]
+        probe.environment = config.environment(key: nil)
+        probe.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        probe.standardOutput = output
+        probe.standardError = output
+        do { try probe.run() } catch { return nil }
+        // Help is generated locally by the selected executable. Do not retain
+        // output or forward credentials; stop a stalled probe within seconds.
+        let timeout = DispatchWorkItem {
+            guard probe.isRunning else { return }
+            probe.terminate()
+            Thread.sleep(forTimeInterval: 0.5)
+            if probe.isRunning { Darwin.kill(probe.processIdentifier, SIGKILL) }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5, execute: timeout)
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        probe.waitUntilExit()
+        timeout.cancel()
+        guard probe.terminationStatus == 0, data.count <= 256 * 1024,
+              let help = String(data: data, encoding: .utf8) else { return nil }
+        return TunnelConfig.runFlags(in: help)
+    }
+
     static func run(_ args: [String]) -> Int32 {
         guard args.count == 3 else { return 64 }
         let config = TunnelConfig(binary: args[0], profile: args[1])
@@ -15,9 +42,11 @@ enum TunnelWorker {
         guard fd >= 0 else { return 73 }
         defer { close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return 75 }
+        guard let flags = supportedRunFlags(config),
+              let arguments = config.arguments(healthPath: args[2], supported: flags) else { return 78 }
         let child = Process()
         child.executableURL = URL(fileURLWithPath: config.binary)
-        child.arguments = config.arguments(healthPath: args[2])
+        child.arguments = arguments
         child.standardInput = FileHandle.nullDevice
         // Raw client logs can contain private information. The official UI
         // provides live diagnostics; no raw output is retained by this utility.
