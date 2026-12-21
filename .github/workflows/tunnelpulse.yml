@@ -1,0 +1,28 @@
+name: TunnelPulse
+on:
+  pull_request:
+    paths:
+      - 'tools/tunnelpulse/**'
+      - 'tools/shared/**'
+      - 'tools/pulsehub/**'
+      - 'Makefile'
+      - '.github/workflows/tunnelpulse.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/tunnelpulse/**'
+      - 'tools/shared/**'
+      - 'tools/pulsehub/**'
+      - 'Makefile'
+      - '.github/workflows/tunnelpulse.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: make test-tunnelpulse test-pulsehub test-pulse-appearance test-menubar-contract

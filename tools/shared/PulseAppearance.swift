@@ -143,6 +143,7 @@ struct PulseAppearanceItem: Identifiable {
         .init(id: "llmpulse.antigravity", name: "LLMPulse · Antigravity", symbol: "sparkles", sample: "91%", accent: "A78BFA", nativeHasIcon: true),
         .init(id: "llmpulse.korgis", name: "LLMPulse · Korgis", symbol: "cpu", sample: "", accent: "A78BFA", nativeHasIcon: true),
         .init(id: "networkpulse", name: "NetworkPulse", symbol: "arrow.down.arrow.up", sample: "↓  2.4M\n↑  128K", accent: "34D399", nativeHasIcon: false, stableReference: networkRateReference),
+        .init(id: "tunnelpulse", name: "TunnelPulse", symbol: "link", sample: "", accent: "34D399", nativeHasIcon: true),
         .init(id: "portpulse", name: "PortPulse", symbol: "network", sample: "3", accent: "38BDF8", nativeHasIcon: true),
         .init(id: "runnerpulse", name: "RunnerPulse", symbol: "server.rack", sample: "2/4", accent: "A78BFA", nativeHasIcon: true),
         .init(id: "displaypulse", name: "DisplayPulse", symbol: "sun.max.fill", sample: "", accent: "FACC15", nativeHasIcon: true),

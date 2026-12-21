@@ -556,10 +556,10 @@ test-pulse-telemetry: | bin
 .PHONY: test-macos-target
 test-macos-target:
 	@set -e; for arch in arm64 x86_64; do \
-		plan="$$( $(MAKE) -n -B HOST_OS=Darwin MACOS_ARCH=$$arch SWIFTC=__pulse_swiftc__ build-menumeter bin/TerminalClip.app/Contents/MacOS/TerminalClip build-runnerpulse build-displaypulse build-portpulse build-llmpulse build-pulsehub build-linkedinpulse build-whatspulse build-thermalpulse build-powerpulse build-networkpulse )"; \
-		printf '%s\n' "$$plan" | awk -v expected="$$arch-apple-macosx$(MACOS_MIN_VERSION)" '$$1 == "__pulse_swiftc__" { n++; targets=0; for(i=2;i<=NF;i++) if($$i=="-target") { targets++; if($$(i+1)!=expected) bad=1 } if(targets!=1) bad=1 } END { if(n!=13 || bad) { print "Deployment target contract failed: " expected ", compiler invocations=" n > "/dev/stderr"; exit 1 } }'; \
+		plan="$$( $(MAKE) -n -B HOST_OS=Darwin MACOS_ARCH=$$arch SWIFTC=__pulse_swiftc__ build-menumeter bin/TerminalClip.app/Contents/MacOS/TerminalClip build-runnerpulse build-displaypulse build-portpulse build-llmpulse build-pulsehub build-linkedinpulse build-whatspulse build-thermalpulse build-powerpulse build-networkpulse build-tunnelpulse )"; \
+		printf '%s\n' "$$plan" | awk -v expected="$$arch-apple-macosx$(MACOS_MIN_VERSION)" '$$1 == "__pulse_swiftc__" { n++; targets=0; for(i=2;i<=NF;i++) if($$i=="-target") { targets++; if($$(i+1)!=expected) bad=1 } if(targets!=1) bad=1 } END { if(n!=15 || bad) { print "Deployment target contract failed: " expected ", compiler invocations=" n > "/dev/stderr"; exit 1 } }'; \
 	done
-	@echo "Shared macOS deployment target verified for 13 executables on arm64 and x86_64"
+	@echo "Shared macOS deployment target verified for 15 executables on arm64 and x86_64"
 
 .PHONY: test-menubar-contract
 test-menubar-contract: test-macos-target
@@ -625,3 +625,60 @@ uninstall-networkpulse: disable-networkpulse-login
 	-pkill -x NetworkPulse 2>/dev/null
 	rm -rf "$(NETWORKPULSE_INSTALL)"
 	@echo "NetworkPulse removed (local history retained)"
+
+# TunnelPulse: official tunnel-client supervisor, managed by PulseHub.
+.PHONY: build-tunnelpulse test-tunnelpulse install-tunnelpulse refresh-tunnelpulse uninstall-tunnelpulse enable-tunnelpulse-login disable-tunnelpulse-login status-tunnelpulse-login
+TUNNELPULSE_APP = bin/TunnelPulse.app
+TUNNELPULSE_INSTALL = $(HOME)/.local/opt/TunnelPulse.app
+TUNNELPULSE_CORE = tools/tunnelpulse/TunnelHealth.swift tools/tunnelpulse/TunnelConfig.swift
+
+$(TUNNELPULSE_APP)/Contents/Helpers/TunnelPulseGuard: tools/tunnelpulse/TunnelWorker.swift tools/tunnelpulse/TunnelConfig.swift Makefile | bin
+	mkdir -p "$(TUNNELPULSE_APP)/Contents/Helpers"
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework Security tools/tunnelpulse/TunnelConfig.swift tools/tunnelpulse/TunnelWorker.swift -o "$@"
+	codesign --force --sign - "$@"
+
+$(TUNNELPULSE_APP)/Contents/MacOS/TunnelPulse: $(PULSE_MENU_UI) tools/shared/PulsePanel.swift $(TUNNELPULSE_CORE) tools/tunnelpulse/tunnelpulse.swift tools/tunnelpulse/Info.plist $(TUNNELPULSE_APP)/Contents/Helpers/TunnelPulseGuard Makefile
+	mkdir -p "$(TUNNELPULSE_APP)/Contents/MacOS"
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework Security $(PULSE_MENU_UI) tools/shared/PulsePanel.swift $(TUNNELPULSE_CORE) tools/tunnelpulse/tunnelpulse.swift -o "$@"
+	cp tools/tunnelpulse/Info.plist "$(TUNNELPULSE_APP)/Contents/Info.plist"
+	codesign --force --sign - "$(TUNNELPULSE_APP)"
+
+build-tunnelpulse: $(TUNNELPULSE_APP)/Contents/MacOS/TunnelPulse
+
+test-tunnelpulse: build-tunnelpulse
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -framework Security $(TUNNELPULSE_CORE) tools/tunnelpulse/tests/main.swift -o bin/tunnelpulse-tests
+	./bin/tunnelpulse-tests
+	python3 tools/tunnelpulse/tests/test_worker.py "$(TUNNELPULSE_APP)/Contents/Helpers/TunnelPulseGuard"
+	plutil -lint "$(TUNNELPULSE_APP)/Contents/Info.plist"
+	codesign --verify --strict --deep "$(TUNNELPULSE_APP)"
+	bash -n tools/tunnelpulse/login-item.sh
+	@tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' EXIT; bash tools/tunnelpulse/login-item.sh render "$$tmp"; test "$$(/usr/libexec/PlistBuddy -c 'Print :Label' "$$tmp")" = com.daniele.tunnelpulse; test "$$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:3' "$$tmp")" = "$(TUNNELPULSE_INSTALL)"
+
+install-tunnelpulse: build-tunnelpulse
+	@/usr/bin/pkill -u "$$(id -u)" -x TunnelPulse 2>/dev/null || true
+	@for attempt in 1 2 3 4 5 6 7 8 9 10; do \
+		if ! /usr/bin/pgrep -u "$$(id -u)" -x TunnelPulse >/dev/null 2>&1; then break; fi; sleep 1; done
+	@if /usr/bin/pgrep -u "$$(id -u)" -x TunnelPulse >/dev/null 2>&1; then echo "TunnelPulse still running; installation aborted." >&2; exit 1; fi
+	mkdir -p "$(HOME)/.local/opt"
+	rm -rf "$(TUNNELPULSE_INSTALL)"
+	ditto "$(TUNNELPULSE_APP)" "$(TUNNELPULSE_INSTALL)"
+	@echo "✓ TunnelPulse installed (starts disconnected)"
+
+refresh-tunnelpulse:
+	$(MAKE) -B build-tunnelpulse
+	$(MAKE) install-tunnelpulse
+	open -n "$(TUNNELPULSE_INSTALL)"
+
+enable-tunnelpulse-login: install-tunnelpulse
+	bash tools/tunnelpulse/login-item.sh enable
+
+disable-tunnelpulse-login:
+	bash tools/tunnelpulse/login-item.sh disable
+
+status-tunnelpulse-login:
+	bash tools/tunnelpulse/login-item.sh status
+
+uninstall-tunnelpulse: disable-tunnelpulse-login
+	@/usr/bin/pkill -u "$$(id -u)" -x TunnelPulse 2>/dev/null || true
+	rm -rf "$(TUNNELPULSE_INSTALL)"
+	@echo "✓ TunnelPulse removed (Keychain and official profile retained)"
