@@ -7,6 +7,8 @@ struct ToolSpec: Identifiable {
     let symbol: String
     let bundle: String?
     let loginLabel: String
+    var launchMode: String = "background"
+    var manualOnly: Bool { launchMode == "manual" }
 
     // Legacy metadata only; never used as the list of available tools.
     private static let legacy: [ToolSpec] = [
@@ -86,7 +88,7 @@ struct ToolSpec: Identifiable {
             result.append(.init(id: id, name: name,
                 detail: metadata["detail"] ?? old?.detail ?? "macOS utility",
                 symbol: metadata["symbol"] ?? old?.symbol ?? "app",
-                bundle: bundle, loginLabel: label))
+                bundle: bundle, loginLabel: label, launchMode: metadata["launchMode"] == "manual" ? "manual" : "background"))
         }
         guard Set(result.map(\.name)).count == result.count,
               Set(result.map(\.loginLabel)).count == result.count,
@@ -116,3 +118,4 @@ enum HubFailure: LocalizedError {
     case message(String)
     var errorDescription: String? { if case let .message(s) = self { return s }; return nil }
 }
+

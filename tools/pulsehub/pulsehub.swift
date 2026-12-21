@@ -75,7 +75,7 @@ final class ToolManager {
         guard try matches(tool, in: processes()).isEmpty else { return }
         let location = tool.installedURL(home: home)
         if tool.bundle != nil {
-            try command("/usr/bin/open", ["-g", location.path])
+            try command("/usr/bin/open", tool.manualOnly ? [location.path] : ["-g", location.path])
         } else {
             let p = Process()
             p.executableURL = location
@@ -153,6 +153,7 @@ final class ToolManager {
         let path = tool.agentURL(home: home)
         let service = "gui/\(getuid())/\(tool.loginLabel)"
         if enabled {
+            guard !tool.manualOnly else { throw HubFailure.message("This tool is manual-launch only.") }
             guard tool.isInstalled(home: home) else { throw HubFailure.message("Install the tool first.") }
             // Existing configurations are preserved, including direct-executable agents.
             if fm.fileExists(atPath: path.path) { return }
@@ -371,7 +372,7 @@ struct HubView: View {
             sidebar
             Divider()
             if model.filter == "Appearance" {
-                PulseAppearanceView(tools: model.catalog, model: model.appearance)
+                PulseAppearanceView(tools: model.catalog.filter { !$0.manualOnly }, model: model.appearance)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(PulseBrand.canvas(dark))
             } else {
@@ -579,7 +580,7 @@ struct HubView: View {
             HStack(spacing: 8) {
                 if state.installed {
                     Button { model.perform(state.running ? "Stop" : "Start", tool: tool) } label: {
-                        Label(state.running ? "Stop" : "Start", systemImage: state.running ? "stop.fill" : "play.fill")
+                        Label(state.running ? "Stop" : (tool.manualOnly ? "Open" : "Start"), systemImage: state.running ? "stop.fill" : "play.fill")
                     }.buttonStyle(.borderedProminent).tint(state.running ? Color.secondary : PulseBrand.action(dark))
                     Button(state.update == .available ? "Update" : "Rebuild") { model.perform(state.update == .available ? "Update" : "Rebuild", tool: tool) }.disabled(!available)
                     Menu {
@@ -593,8 +594,13 @@ struct HubView: View {
                 }
                 Spacer(minLength: 0)
             }
-            Toggle("Launch at login", isOn: Binding(get: { state.login }, set: { model.perform($0 ? "Enable login" : "Disable login", tool: tool) }))
-                .toggleStyle(.switch).controlSize(.small).disabled(!state.installed && !state.login)
+            if tool.manualOnly && !state.login {
+                Label("On demand · no login agent", systemImage: "hand.tap")
+                    .font(.caption).foregroundColor(.secondary)
+            } else {
+                Toggle("Launch at login", isOn: Binding(get: { state.login }, set: { model.perform($0 ? "Enable login" : "Disable login", tool: tool) }))
+                    .toggleStyle(.switch).controlSize(.small).disabled(!state.installed && !state.login)
+            }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .modifier(BrandPanel(dark: dark))
             .disabled(model.busy != nil || !known)
@@ -670,3 +676,4 @@ final class HubApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 }
+
