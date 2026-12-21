@@ -83,7 +83,10 @@ final class DiskModel: ObservableObject {
             }
         }
     }
-    func stop() { token?.cancel(); message = "Stopping scan…" }
+    func stop() {
+        guard let token = token, scanning else { return }
+        token.cancel(); message = "Stopping scan…"
+    }
     func reveal() { NSWorkspace.shared.activateFileViewerSelecting(selected.map { URL(fileURLWithPath: $0.path) }) }
     func clearSaved() {
         guard !scanning else { return }
@@ -330,9 +333,10 @@ struct DiskView: View {
     }
 }
 @main
-final class DiskPulseApp: NSObject, NSApplicationDelegate {
+final class DiskPulseApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var model: DiskModel?
+    private var statusItem: NSStatusItem?
     static func main() {
         let app = NSApplication.shared
         let delegate = DiskPulseApp()
@@ -347,9 +351,74 @@ final class DiskPulseApp: NSObject, NSApplicationDelegate {
                            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         win.title = "DiskPulse"; win.minSize = NSSize(width: 980, height: 540)
         win.contentView = NSHostingView(rootView: DiskView(model: model))
-        win.center(); win.makeKeyAndOrderFront(nil); window = win
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.center(); window = win
+        installMenuShortcut()
+        installApplicationMenu()
+        showWindow(nil)
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { model?.stop() }
+    private func installMenuShortcut() {
+        // Shared rendering, spacing, size, colors and symbol overrides. This
+        // passive shortcut needs notifications only, not appearance polling.
+        let item = PulseMenuBar.make(id: "diskpulse", reconcileAppearance: false)
+        PulseMenuBar.applyIcon(item, symbol: "internaldrive")
+        statusItem = item
+        item.button?.target = self
+        item.button?.action = #selector(menuClicked(_:))
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        item.button?.toolTip = "DiskPulse · Open disk analysis · Right-click for Quit"
+        item.button?.setAccessibilityLabel("DiskPulse: Open disk analysis")
+    }
+    private func installApplicationMenu() {
+        let bar = NSMenu(), appItem = NSMenuItem()
+        let menu = NSMenu()
+        let open = NSMenuItem(title: "Open DiskPulse", action: #selector(showWindow(_:)), keyEquivalent: "o")
+        open.target = self
+        menu.addItem(open)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit DiskPulse", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        quit.target = NSApplication.shared
+        menu.addItem(quit)
+        appItem.submenu = menu; bar.addItem(appItem)
+        NSApplication.shared.mainMenu = bar
+    }
+    @objc private func menuClicked(_ sender: NSStatusBarButton) {
+        if let event = NSApplication.shared.currentEvent,
+           event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
+            let menu = NSMenu()
+            let open = NSMenuItem(title: "Open DiskPulse", action: #selector(showWindow(_:)), keyEquivalent: "")
+            open.target = self; menu.addItem(open)
+            menu.addItem(.separator())
+            let quit = NSMenuItem(title: "Quit DiskPulse", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+            quit.target = NSApplication.shared; menu.addItem(quit)
+            NSMenu.popUpContextMenu(menu, with: event, for: sender)
+        } else {
+            showWindow(sender)
+        }
+    }
+    @objc private func showWindow(_ sender: Any?) {
+        PulseMenuBar.refreshAppearance()
+        guard let window = window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+    // Close the analysis window but retain the passive shortcut. Cancel any
+    // requested scan when hiding it; only an explicit Scan starts work again.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        model?.stop()
+        sender.orderOut(nil)
+        return false
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow(nil)
+        return true
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.stop()
+        if let item = statusItem { NSStatusBar.system.removeStatusItem(item) }
+        statusItem = nil
+    }
 }

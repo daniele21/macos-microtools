@@ -683,9 +683,9 @@ uninstall-tunnelpulse: disable-tunnelpulse-login
 	rm -rf "$(TUNNELPULSE_INSTALL)"
 	@echo "✓ TunnelPulse removed (Keychain and official profile retained)"
 
-# DiskPulse: foreground-only desktop utility; installing never starts a service.
+# DiskPulse: on-demand desktop utility with passive menu shortcut; installing never starts a service.
 .PHONY: build-diskpulse install-diskpulse refresh-diskpulse uninstall-diskpulse test-diskpulse
-DISKPULSE_SOURCES = tools/diskpulse/DiskCore.swift tools/diskpulse/DiskPulse.swift tools/pulsehub/PulseBrand.swift
+DISKPULSE_SOURCES = $(PULSE_MENU_UI) tools/diskpulse/DiskCore.swift tools/diskpulse/DiskPulse.swift tools/pulsehub/PulseBrand.swift
 DISKPULSE_APP = bin/DiskPulse.app
 DISKPULSE_INSTALL = $(HOME)/.local/opt/DiskPulse.app
 

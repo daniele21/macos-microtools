@@ -51,12 +51,14 @@ enum PulseMenuBar {
         return result
     }
 
-    static func make(id: String? = nil) -> NSStatusItem {
+    static func make(id: String? = nil, reconcileAppearance: Bool = true) -> NSStatusItem {
         let item = NSStatusBar.system.statusItem(withLength: initialWidth)
         item.button?.alignment = .center
-        if let id = id { PulseAppearanceRuntime.shared.track(item, id: id) }
+        if let id = id { PulseAppearanceRuntime.shared.track(item, id: id, reconcile: reconcileAppearance) }
         return item
     }
+    // Event-driven tools can refresh on user interaction without periodic polling.
+    static func refreshAppearance() { PulseAppearanceRuntime.shared.reload() }
     private static func resize(_ item: NSStatusItem, width: CGFloat) {
         if item.length != width { item.length = width }
     }
@@ -431,12 +433,16 @@ private final class PulseAppearanceRuntime: NSObject {
     private var entries: [ObjectIdentifier: Entry] = [:]
     private var config = PulseAppearanceConfig()
     private var timer: Timer?
+    private var observing = false
 
-    func track(_ item: NSStatusItem, id: String) {
-        if timer == nil {
+    func track(_ item: NSStatusItem, id: String, reconcile: Bool) {
+        if !observing {
+            observing = true
             if let loaded = try? PulseAppearanceStore.load() { config = loaded }
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(changed(_:)),
                 name: PulseAppearanceStore.changed, object: nil, suspensionBehavior: .deliverImmediately)
+        }
+        if reconcile && timer == nil {
             // Reconcile after wake or a dropped/coalesced notification.
             let poll = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.reload() }
             RunLoop.main.add(poll, forMode: .common)
@@ -447,7 +453,7 @@ private final class PulseAppearanceRuntime: NSObject {
     @objc private func changed(_ note: Notification) {
         DispatchQueue.main.async { [weak self] in self?.reload() }
     }
-    private func reload() {
+    fileprivate func reload() {
         guard let next = try? PulseAppearanceStore.load(), next != config else { return }
         config = next
         entries = entries.filter { $0.value.item != nil }

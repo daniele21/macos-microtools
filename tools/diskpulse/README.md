@@ -1,6 +1,6 @@
 # DiskPulse
 
-A foreground-only, native macOS 13+ disk review utility. Open with PulseHub or `open ~/.local/opt/DiskPulse.app`. No launcher agent, menu-bar item, network use, scheduled scans or automatic deletion.
+A native, manually launched macOS 13+ disk review utility. Open with PulseHub or `open ~/.local/opt/DiskPulse.app`. It has a passive icon in the menu bar, styled through PulseAppearance; left-click to open the analysis window, right-click to quit. Closing the window cancels any in-flight scan and leaves only the idle shortcut. Quit DiskPulse to remove the icon and process. No login agent, disk monitoring, appearance polling, network use, scheduled scans or automatic deletion. Install does not start the app.
 
 - Choose a folder (home by default; choose Downloads for a narrower/faster scan). Scan or stop explicitly.
 - Summary and folder breakdown update progressively, with searchable, sortable large-file results and a selected-file inspector.
