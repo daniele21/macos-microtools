@@ -25,6 +25,7 @@ Most modern macOS utilities suffer from feature creep: multi-gigabyte Electron r
 | [**RunnerPulse**](tools/runnerpulse/) | Monitor GitHub Actions self-hosted runners, workflow jobs, current steps, queue and failures in the menu bar. | MVP (v0.1) |
 | [**DisplayPulse**](tools/displaypulse/) | Hardware DDC/CI brightness test and fallback per-screen software dimmer in the menu bar. | MVP (v0.1; Atlantis hardware probe pending) |
 | [**PortPulse**](tools/portpulse/) | Monitor TCP listening ports, process owners and non-loopback bindings; optional safe SIGTERM after confirmation. | MVP (v0.1) |
+| [**TunnelPulse**](tools/tunnelpulse/) | Monitor and control an existing Secure MCP Tunnel profile (Pausio by default). | MVP (v0.1) |
 | [**NetworkPulse**](tools/networkpulse/) | Live download/upload, application traffic, connections and local history. | Preview |
 | [**LLMPulse**](tools/llmpulse/) | Track native Codex, Claude Code and Antigravity quota windows and reset countdowns from the macOS menu bar. | MVP (v0.1) |
 
@@ -131,3 +132,14 @@ Passive network monitoring without root or packet capture. Use `make test-networ
 ## Social tools in PulseHub
 
 Run `make refresh-pulsehub`, open PulseHub and use **Sync main** to discover LinkedInPulse and WhatsPulse. Install and start each tool explicitly; login launch is optional. Standalone commands: `make test-linkedinpulse`, `make refresh-linkedinpulse`, `make test-whatspulse`, `make refresh-whatspulse`. WhatsPulse remains excluded from aggregate `make install`. See each tool's README for WebKit session and badge limitations.
+
+
+## TunnelPulse
+
+In PulseHub, use **Sync main** after the tool is merged, then install and start
+TunnelPulse. It starts disconnected. Configure the official OpenAI
+`tunnel-client` executable and existing profile (default `pausio`), then use
+the compact menu-bar popover to connect, disconnect, restart or read logs.
+Install independently with `make install-tunnelpulse` and open
+`~/.local/opt/TunnelPulse.app`. Login launch is optional and opens the utility
+only. See [TunnelPulse setup](tools/tunnelpulse/README.md).

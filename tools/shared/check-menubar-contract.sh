@@ -32,7 +32,7 @@ for path in "${files[@]}"; do
         case " ${ids[*]-} " in *" $id "*) ;; *) ids+=("$id");; esac
     fi
 done
-expected=(displaypulse linkedinpulse llmpulse menumeter networkpulse portpulse powerpulse runnerpulse terminalclip thermalpulse whatspulse)
+expected=(displaypulse linkedinpulse llmpulse menumeter networkpulse portpulse powerpulse runnerpulse terminalclip thermalpulse tunnelpulse whatspulse)
 for id in "${expected[@]}"; do
     case " ${ids[*]-} " in *" $id "*) ;; *) echo "ERROR: $id missing shared menu renderer" >&2; failed=1 ;; esac
 done
