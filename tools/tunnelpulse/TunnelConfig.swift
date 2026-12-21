@@ -18,10 +18,33 @@ struct TunnelConfig {
         profile.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", options: .regularExpression) == (profile.startIndex..<profile.endIndex)
     }
 
-    func arguments(healthPath: String) -> [String] {
-        ["run", "--profile", profile, "--health.listen-addr", "127.0.0.1:0",
-         "--health.url-file", healthPath, "--admin-ui.enabled", "--health.show-details=true",
-         "--allow-remote-ui=false", "--open-web-ui=false", "--admin-ui.base-path="]
+    // The full client adds and renames flags across releases. Discover its
+    // advertised run surface rather than assuming a particular version number.
+    static func runFlags(in help: String) -> Set<String> {
+        let regex = try! NSRegularExpression(pattern: "(?<![A-Za-z0-9._-])--[A-Za-z0-9][A-Za-z0-9.-]*")
+        let ns = help as NSString
+        return Set(regex.matches(in: help, range: NSRange(location: 0, length: ns.length))
+            .map { ns.substring(with: $0.range) })
+    }
+
+    func arguments(healthPath: String, supported: Set<String>) -> [String]? {
+        // Never start with a profile's potentially non-loopback listener or
+        // without the private URL needed to identify our own process.
+        guard ["--profile", "--health.listen-addr", "--health.url-file"]
+            .allSatisfy({ supported.contains($0) }) else { return nil }
+
+        var args = ["run", "--profile", profile, "--health.listen-addr", "127.0.0.1:0",
+                    "--health.url-file", healthPath]
+        for (flag, value) in [
+            ("--admin-ui.enabled", "true"),
+            ("--health.show-details", "true"),
+            ("--allow-remote-ui", "false"),
+            ("--open-web-ui", "false"),
+            ("--admin-ui.base-path", "")
+        ] where supported.contains(flag) {
+            args.append(flag + "=" + value)
+        }
+        return args
     }
 
     // Only the explicit runtime credential + standard local execution environment.
