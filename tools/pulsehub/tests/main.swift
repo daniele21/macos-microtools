@@ -30,8 +30,10 @@ for (id, name, label, symbol) in [
     precondition(tool.symbol == symbol && tool.detail != "macOS utility")
 }
 let disk = specs.first { $0.id == "diskpulse" }!
-precondition(disk.manualOnly && disk.buildTarget == "build-diskpulse" && disk.name == "DiskPulse")
-precondition(specs.filter { $0.id != "diskpulse" }.allSatisfy { !$0.manualOnly })
+precondition(disk.manualOnly && disk.hasMenuBar && disk.buildTarget == "build-diskpulse" && disk.name == "DiskPulse")
+precondition(specs.filter { $0.id != "diskpulse" }.allSatisfy { !$0.manualOnly && $0.hasMenuBar })
+let windowOnly = ToolSpec(id: "windowonly", name: "WindowOnly", detail: "", symbol: "app", bundle: nil, loginLabel: "test.windowonly", launchMode: "manual")
+precondition(windowOnly.manualOnly && !windowOnly.hasMenuBar)
 for tool in specs {
     let data = try PropertyListSerialization.data(fromPropertyList: tool.loginPlist(home: home), format: .xml, options: 0)
     let decoded = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
