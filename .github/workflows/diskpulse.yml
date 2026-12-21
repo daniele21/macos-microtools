@@ -1,0 +1,28 @@
+name: DiskPulse
+on:
+  pull_request:
+    paths:
+      - 'tools/diskpulse/**'
+      - 'tools/pulsehub/**'
+      - 'tools/shared/**'
+      - 'Makefile'
+      - '.github/workflows/diskpulse.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/diskpulse/**'
+      - 'tools/pulsehub/**'
+      - 'tools/shared/**'
+      - 'Makefile'
+      - '.github/workflows/diskpulse.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: make test-diskpulse test-pulsehub test-macos-target

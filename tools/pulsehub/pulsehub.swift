@@ -372,7 +372,7 @@ struct HubView: View {
             sidebar
             Divider()
             if model.filter == "Appearance" {
-                PulseAppearanceView(tools: model.catalog, model: model.appearance)
+                PulseAppearanceView(tools: model.catalog.filter { !$0.manualOnly }, model: model.appearance)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(PulseBrand.canvas(dark))
             } else {
