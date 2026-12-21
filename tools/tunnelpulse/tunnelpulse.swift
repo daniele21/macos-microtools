@@ -208,6 +208,7 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         restartPending = false
         if expected { transition(.disconnected) }
         else if child.terminationStatus == 75 { transition(.failed, "Un altro tunnel gestito da Pulse è già attivo o in arresto.") }
+        else if child.terminationStatus == 78 { transition(.failed, "Client non compatibile con il monitoraggio locale. Verifica tunnel-client run --help o aggiorna il client.") }
         else { transition(.failed, "Client terminato (codice \(child.terminationStatus)). Verifica profilo e credenziale.") }
         if quitting { NSApplication.shared.reply(toApplicationShouldTerminate: true) }
         else if restart { start() }
