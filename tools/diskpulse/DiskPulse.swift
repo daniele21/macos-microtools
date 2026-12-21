@@ -70,6 +70,7 @@ final class DiskModel: ObservableObject {
             if result.finished != nil && !cancel.cancelled {
                 do {
                     try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destination.deletingLastPathComponent().path)
                     try JSONEncoder().encode(result).write(to: destination, options: .atomic)
                     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
                 } catch { saveError = true }

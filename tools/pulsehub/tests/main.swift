@@ -17,7 +17,8 @@ for (id, name, label, symbol) in [
     ("whatspulse", "WhatsPulse", "com.daniele.whatspulse", "bubble.left.and.bubble.right"),
     ("thermalpulse", "ThermalPulse", "com.daniele.thermalpulse", "thermometer.medium"),
     ("powerpulse", "PowerPulse", "com.daniele.powerpulse", "bolt"),
-    ("networkpulse", "NetworkPulse", "com.daniele.networkpulse", "arrow.down.arrow.up")
+    ("networkpulse", "NetworkPulse", "com.daniele.networkpulse", "arrow.down.arrow.up"),
+    ("tunnelpulse", "TunnelPulse", "com.daniele.tunnelpulse", "link")
 ] {
     guard let tool = specs.first(where: { $0.id == id }) else {
         fatalError("Missing social tool in main catalog: \(id)")
@@ -89,4 +90,3 @@ precondition(second.commit != first.commit)
 let cached = try source.cached()
 precondition(cached.commit == second.commit)
 print("PulseHub dynamic catalog, main-only sync, cache and update tracking tests passed.")
-
