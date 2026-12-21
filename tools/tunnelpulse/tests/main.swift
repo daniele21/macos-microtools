@@ -36,7 +36,24 @@ check(config.valid, "valid config")
 for name in ["--option", "../profile", "x\ny", "x\n", "", "a b", "a" + String(repeating: "b", count: 64)] {
     check(!TunnelConfig(binary: "/bin/echo", profile: name).valid, "invalid profile name")
 }
-let args = config.arguments(healthPath: "/tmp/space path/health.url")
+let legacyHelp = """
+  --profile string
+  --health.listen-addr string
+  --health.url-file string
+  --health.show-details
+  --allow-remote-ui
+  --open-web-ui
+"""
+let legacyFlags = TunnelConfig.runFlags(in: legacyHelp)
+let modernFlags = TunnelConfig.runFlags(in: legacyHelp + "\n  --admin-ui.enabled\n  --admin-ui.base-path string")
+let args = config.arguments(healthPath: "/tmp/space path/health.url", supported: modernFlags)!
+let legacyArgs = config.arguments(healthPath: "/tmp/old-health.url", supported: legacyFlags)!
+check(!legacyArgs.contains("--admin-ui.enabled=true"), "0.0.20 omits unsupported enable flag")
+check(!legacyArgs.contains("--admin-ui.base-path="), "legacy omits unsupported base path")
+check(args.contains("--admin-ui.enabled=true"), "modern enables admin UI")
+check(args.contains("--admin-ui.base-path="), "modern resets base path")
+check(legacyArgs.contains("--allow-remote-ui=false"), "legacy forces local dashboard")
+check(config.arguments(healthPath: "/tmp/x", supported: ["--profile"]) == nil, "missing required health flags: fail closed")
 check(args.contains("/tmp/space path/health.url"), "path kept as one argument")
 check(args.contains("127.0.0.1:0"), "force loopback")
 check(args.contains("--allow-remote-ui=false") && args.contains("--open-web-ui=false"), "local dashboard only")
