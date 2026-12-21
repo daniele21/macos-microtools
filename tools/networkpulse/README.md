@@ -55,3 +55,34 @@ make refresh-networkpulse
 Validate with a known local transfer (e.g. a file copied to another machine): compare upload/download direction and magnitude with Activity Monitor, compare per-app rows, switch Wi-Fi/Ethernet, connect and disconnect a VPN, sleep/wake, and confirm the graph marks unavailable samples rather than producing a false spike. Open Network Explorer, inspect remote connections and history, hide the menu item, then reopen the app and confirm history continued to advance. Verify persistence after quit/relaunch and appearance settings from PulseHub.
 
 For performance, use Activity Monitor or `top -l 6 -s 10 -pid $(pgrep -x NetworkPulse)` (ignore the first sample). Measure idle and during a transfer with the popover closed, then with Connections open. Include child `nettop`/`lsof` processes when measuring overhead; app-only CPU is not total collector cost. Initial goals: mean idle CPU below 0.5%, memory below 40 MB; these are targets, not verified claims. Inspect Energy impact on the actual hardware. The test target runs a native collector smoke on macOS, but it does not prove attribution precision or these performance goals.
+
+## Optional Traffic Control (experimental, separate signed build)
+
+The settings menu now includes **Temporary bandwidth limits…**. The regular PulseHub build is still passive: it does not install or activate a system extension, configure a network proxy, request root, or alter traffic. Its Traffic Control window explains why the feature is unavailable. The active edition is intentionally separate because direct-distribution macOS transparent proxies require an authorized Network Extension system extension and appropriate Developer ID signing/provisioning ([Apple TN3134](https://developer.apple.com/documentation/technotes/tn3134-network-extension-provider-deployment)).
+
+### Build the active edition
+
+On a Mac with a Developer ID Application certificate, create two Developer ID provisioning profiles in your own Apple Developer account, for `com.daniele.networkpulse` and `com.daniele.networkpulse.traffic`, with the corresponding system extension / Network Extension capabilities. If you cannot provision these exact bundle IDs, you must consistently change both bundle IDs and matching provider configuration before signing. Do not disable SIP or Gatekeeper. Never commit signing identities' private keys or profiles.
+
+```sh
+export NETWORKPULSE_SIGN_ID='Developer ID Application: YOUR NAME (TEAMID)'
+export NETWORKPULSE_TEAM_ID='YOURTEAMID' # actual 10-character Team ID
+export NETWORKPULSE_APP_PROFILE='/absolute/path/to/host.provisionprofile'
+export NETWORKPULSE_EXTENSION_PROFILE='/absolute/path/to/provider.provisionprofile'
+make test-networkpulse-traffic
+make build-networkpulse-traffic
+```
+
+The signed result is `bin/NetworkPulseTraffic/NetworkPulse.app`. It is not notarized by this command. For development on your own Mac, quit the passive instance, copy the signed result to `/Applications/NetworkPulse.app` (do not overwrite an existing app unless you have checked it), and open that exact bundle. Use Settings → Temporary bandwidth limits → Enable traffic control. macOS must approve the extension and the network configuration. Do not run both editions concurrently. PulseHub's ordinary rebuild/refresh installs the passive edition; signed edition deployment is manual in this release.
+
+### Operation and boundaries
+
+- Select a running GUI app, set download/upload independently (0 or blank = unrestricted; 0.1–1000 decimal MB/s), and choose 15/30/60/120 minutes. Up to 32 temporary rules. Acknowledgment indicates accepted policy, **not** verified throughput or intercepted flows.
+- Rules use exact source signing IDs (normally the bundle ID). Independent helper processes, CLI tools, unsigned/missing metadata, explicitly bound sockets, pre-existing non-proxied connections, UDP/QUIC and incoming server connections are **not covered**. Reopen a TCP connection after applying a rule. No DNS/loopback interception; no TLS termination, payload logging or remote service. At the maximum 128 proxied TCP flows, additional flows bypass rather than block.
+- Each direction is paced across all claimed connections for the app. A cap is an approximate maximum, not a reservation or latency priority; a small bounded chunk burst is possible. Download limiting uses TCP backpressure and cannot guarantee a cap at the ISP/router interface. Real throughput can be lower.
+- Cancel one cap or use **Restore all now**. Expiry is enforced in the provider independently of UI; a short 8-second lease from the last accepted heartbeat releases limits if the UI quits, crashes or stops responding. No caps are stored on disk or automatically reapplied on launch. Normal quit and sleep attempt immediate restore. Existing proxied streams continue to be relayed without pacing after expiry, until they close. New flows bypass when no active policy exists.
+- **Disable proxy** stops the NetworkPulse configuration and may interrupt existing proxied TCP connections. If the UI is unavailable, you can disable NetworkPulse Traffic Control in macOS System Settings → Network → VPN & Filters; this may disconnect existing proxied connections. Other VPN/filter configurations are not edited.
+
+### Required native acceptance before release
+
+Run `make test-networkpulse test-menubar-contract test-menubar-layout test-pulsehub`, then test a provisioned signed build on macOS: confirm passive mode and authorization cancellation do not touch the network; use two simultaneous HTTPS/TCP downloads in a selected app and an independent unselected app; measure aggregate caps at 0.1/2/10 MB/s and both directions, including after deadline, Restore all, sleep and forced UI termination. Verify existing connections, browsers using QUIC, VPN coexistence, signed helper identities, disconnect and multi-flow overhead. Test the proxy stop/re-enable and recovery path before wider use. CI compiles the provider and runs the pure policy tests without activating any system extension; real authorization, packet forwarding and performance require a signed Mac test. This is an experimental TCP-only implementation, not a production-ready firewall or full QoS scheduler.
