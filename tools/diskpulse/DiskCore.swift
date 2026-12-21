@@ -152,20 +152,103 @@ enum DiskReview {
             return a.size == b.size ? a.path < b.path : a.size > b.size
         }
     }
+    // Cheap policy checks for UI; the filesystem is touched only on explicit review.
+    static func policyBlock(_ file: DiskFile, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
+        let homePath = home.resolvingSymlinksInPath().standardizedFileURL.path
+        if file.protected { return "Protected application/system data. Review in Finder." }
+        if !file.path.hasPrefix(homePath + "/") { return "Outside your home folder. Review in Finder." }
+        if file.device == nil || file.inode == nil || file.modified == nil { return "File identity is unavailable. Review in Finder." }
+        return nil
+    }
     // Never act on stale metadata, symlinks, system/app data, or files outside home.
     static func canTrash(_ file: DiskFile, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        validationBlock(file, home: home) == nil
+    }
+    static func validationBlock(_ file: DiskFile, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
+        if let blocked = policyBlock(file, home: home) { return blocked }
         let url = URL(fileURLWithPath: file.path)
-        let homePath = home.resolvingSymlinksInPath().standardizedFileURL.path
-        guard !file.protected, file.path.hasPrefix(homePath + "/"),
-              url.resolvingSymlinksInPath().standardizedFileURL.path == file.path,
-              let device = file.device, let inode = file.inode,
-              let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
-              attrs[.type] as? FileAttributeType == .typeRegular,
-              (attrs[.systemNumber] as? NSNumber)?.uint64Value == device,
-              (attrs[.systemFileNumber] as? NSNumber)?.uint64Value == inode,
-              (attrs[.size] as? NSNumber)?.int64Value == file.bytes,
-              let date = file.modified, let current = attrs[.modificationDate] as? Date,
-              abs(date.timeIntervalSince(current)) < 0.001 else { return false }
-        return true
+        guard url.resolvingSymlinksInPath().standardizedFileURL.path == file.path else { return "Path now resolves elsewhere (symlink or changed location)." }
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular else { return "Not a regular file." }
+            guard (attrs[.systemNumber] as? NSNumber)?.uint64Value == file.device,
+                  (attrs[.systemFileNumber] as? NSNumber)?.uint64Value == file.inode else { return "File identity changed since scan." }
+            guard (attrs[.size] as? NSNumber)?.int64Value == file.bytes else { return "File size changed since scan." }
+            let values = try url.resourceValues(forKeys: [.contentModificationDateKey])
+            guard let date = file.modified, let current = values.contentModificationDate,
+                  abs(date.timeIntervalSince(current)) < 0.001 else { return "File modification date changed since scan." }
+            return nil
+        } catch { return "Cannot verify file: " + error.localizedDescription }
+    }
+}
+
+struct DiskSlice: Identifiable {
+    let name: String
+    let bytes: Int64
+    let count: Int
+    var id: String { name }
+}
+enum DiskBreakdown {
+    static func byKind(_ files: [DiskFile]) -> [DiskSlice] {
+        aggregate(files) { $0.kind.rawValue }
+    }
+    static func byParent(_ files: [DiskFile]) -> [DiskSlice] {
+        aggregate(files) { $0.parent }
+    }
+    private static func aggregate(_ files: [DiskFile], key: (DiskFile) -> String) -> [DiskSlice] {
+        Dictionary(grouping: files, by: key).map { name, rows in
+            DiskSlice(name: name, bytes: rows.reduce(0) { $0 + $1.size }, count: rows.count)
+        }.sorted { $0.bytes == $1.bytes ? $0.name < $1.name : $0.bytes > $1.bytes }
+    }
+}
+// Immutable scan + separate review log. Existing v0.1 snapshots decode unchanged.
+struct DiskReviewLog: Codable {
+    let root: String
+    let finished: Date
+    var moved: Set<String> = []
+    init?(snapshot: DiskSnapshot) {
+        guard let date = snapshot.finished else { return nil }
+        root = snapshot.root; finished = date
+    }
+    func matches(_ snapshot: DiskSnapshot) -> Bool { root == snapshot.root && finished == snapshot.finished }
+}
+struct DiskScanStore {
+    let directory: URL
+    var scanURL: URL { directory.appendingPathComponent("last-scan.json") }
+    var previousURL: URL { directory.appendingPathComponent("previous-scan.json") }
+    var reviewURL: URL { directory.appendingPathComponent("review-state.json") }
+    func decode(_ url: URL) throws -> DiskSnapshot {
+        let data = try Data(contentsOf: url)
+        guard data.count <= 20_000_000 else { throw NSError(domain: "DiskPulse", code: 1, userInfo: [NSLocalizedDescriptionKey: "Scan exceeds the 20 MB snapshot limit."]) }
+        return try JSONDecoder().decode(DiskSnapshot.self, from: data)
+    }
+    func load() throws -> DiskSnapshot { try decode(scanURL) }
+    func review(for snapshot: DiskSnapshot) -> DiskReviewLog? {
+        if let data = try? Data(contentsOf: reviewURL), data.count <= 20_000_000,
+           let saved = try? JSONDecoder().decode(DiskReviewLog.self, from: data), saved.matches(snapshot) { return saved }
+        return DiskReviewLog(snapshot: snapshot)
+    }
+    private func prepare() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+    }
+    private func write(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+    func save(_ snapshot: DiskSnapshot) throws {
+        let data = try JSONEncoder().encode(snapshot)
+        guard data.count <= 20_000_000 else { throw NSError(domain: "DiskPulse", code: 1, userInfo: [NSLocalizedDescriptionKey: "Scan exceeds the 20 MB snapshot limit."]) }
+        try prepare()
+        // Preserve the last completed scan before replacing it. No write when cancelled.
+        if FileManager.default.fileExists(atPath: scanURL.path) {
+            let old = try Data(contentsOf: scanURL)
+            if old != data { try write(old, to: previousURL) }
+        }
+        try write(data, to: scanURL)
+    }
+    func saveReview(_ review: DiskReviewLog) throws {
+        try prepare()
+        try write(JSONEncoder().encode(review), to: reviewURL)
     }
 }
