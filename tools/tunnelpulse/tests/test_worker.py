@@ -13,9 +13,15 @@ with tempfile.TemporaryDirectory(prefix="pausio worker ") as temp:
     fake = root / "fake tunnel-client"
     fake.write_text(
         '#!/bin/sh\n'
+        'if test "$1" = run && test "$2" = --help; then\n'
+        '  test -z "$CONTROL_PLANE_API_KEY" || exit 66\n'
+        '  printf "%s\\n" --profile --health.listen-addr --health.url-file --health.show-details --allow-remote-ui --open-web-ui\n'
+        '  exit 0\n'
+        'fi\n'
         'test "$1" = run && test "$2" = --profile && test "$3" = pausio || exit 65\n'
         'test "$5" = 127.0.0.1:0 || exit 65\n'
         'test "$CONTROL_PLANE_API_KEY" = fixture-only || exit 65\n'
+        'for arg in "$@"; do case "$arg" in --admin-ui.*) exit 67;; esac; done\n'
         'printf "%s" "http://127.0.0.1:32123" > "$7"\n'
         'trap "exit 0" TERM\n'
         'while :; do /bin/sleep 0.1; done\n'
@@ -41,6 +47,12 @@ with tempfile.TemporaryDirectory(prefix="pausio worker ") as temp:
                 worker.stdin.close()
             if worker.poll() is None:
                 worker.wait(timeout=8)
+    unsupported = root / "unsupported-client"
+    unsupported.write_text('#!/bin/sh\nprintf "%s\\n" --profile\n')
+    unsupported.chmod(0o700)
+    result = subprocess.run([str(app), "--worker", str(unsupported), "pausio", str(root / "unsupported")],
+                            input=b"", env=env, timeout=8)
+    assert result.returncode == 78
     broken = root / "nonexistent"
     result = subprocess.run([str(app), "--worker", str(broken), "pausio", str(root / "failed")],
                             input=b"", env=env, timeout=8)

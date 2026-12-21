@@ -33,6 +33,13 @@ Use Pausio's local stdio MCP bridge as the target, not Studio HTTP. Studio
 should already be running with the same port as in the profile. Stop any
 other process running that tunnel profile first.
 
+TunnelPulse discovers the installed client's `run --help` options at launch.
+Older clients (including 0.0.20, which does not recognize `--admin-ui.enabled`)
+do not receive unsupported optional UI flags. A client without the required
+profile, loopback listener or private health URL options fails closed with
+an explicit compatibility message. Detailed health status or the official
+dashboard may be unavailable on older releases; unknown status stays amber.
+
 In the popover open **Impostazioni…** and set the absolute client binary path
 and profile name. Optionally enter the restricted runtime key in Keychain.
 Leave the field blank to retain the saved value or use the profile's own

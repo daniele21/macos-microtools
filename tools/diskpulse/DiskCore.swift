@@ -71,7 +71,6 @@ enum DiskScanner {
         guard let iter = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [], errorHandler: { _, _ in errors += 1; return true }) else {
             result.skipped = 1; return result
         }
-        let prefix = root.path == "/" ? "/" : root.path + "/"
         var lastUpdate = Date()
         func rank(_ a: DiskFile, _ b: DiskFile) -> Bool { a.size == b.size ? a.path < b.path : a.size > b.size }
         func publish() {
@@ -104,20 +103,28 @@ enum DiskScanner {
                 let bytes = Int64(size), diskSize = allocated ?? bytes
                 if allocated == nil { result.allocationUnknown += 1 }
                 result.bytes += diskSize
-                let relative = String(url.path.dropFirst(prefix.count))
-                let pieces = relative.split(separator: "/")
+                // The enumerator can return a different spelling of the same
+                // macOS path (e.g. /var versus /private/var). Its depth is
+                // relative to the scanned root, unlike a string-prefix offset.
+                // Rebuild stored paths from the canonical root; no per-file
+                // symlink resolution or additional filesystem lookup is needed.
+                let depth = iter.level
+                let components = url.pathComponents
+                guard depth > 0, depth < components.count else { result.skipped += 1; return }
+                let pieces = Array(components.suffix(depth))
+                let canonical = pieces.reduce(root) { $0.appendingPathComponent($1) }
                 // Root-level files share a single group; no unbounded per-file group dictionary.
-                let folder = pieces.count > 1 ? prefix + String(pieces[0]) : root.path
+                let folder = pieces.count > 1 ? root.appendingPathComponent(pieces[0]).path : root.path
                 let groupKey = groups[folder] != nil || groups.count < 1000 ? folder : "(Other folders)"
                 groups[groupKey, default: DiskGroup(path: groupKey)].bytes += diskSize
                 groups[groupKey, default: DiskGroup(path: groupKey)].files += 1
                 guard max(bytes, diskSize) >= options.minimum else { return }
                 result.matching += 1
                 let a = try? fm.attributesOfItem(atPath: url.path)
-                result.files.append(DiskFile(path: url.path, bytes: bytes, allocated: allocated,
+                result.files.append(DiskFile(path: canonical.path, bytes: bytes, allocated: allocated,
                     modified: v.contentModificationDate, created: v.creationDate, accessed: v.contentAccessDate,
                     device: (a?[.systemNumber] as? NSNumber)?.uint64Value, inode: (a?[.systemFileNumber] as? NSNumber)?.uint64Value,
-                    kind: DiskKind.classify(url.path)))
+                    kind: DiskKind.classify(canonical.path)))
                 if result.files.count >= limit * 2 {
                     result.files.sort(by: rank); result.files.removeLast(result.files.count - limit)
                 }
