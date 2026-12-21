@@ -1,0 +1,22 @@
+# DiskPulse
+
+A foreground-only, native macOS 13+ disk review utility. Open with PulseHub or `open ~/.local/opt/DiskPulse.app`. No launcher agent, menu-bar item, network use, scheduled scans or automatic deletion.
+
+- Choose a folder (home by default; choose Downloads for a narrower/faster scan). Scan or stop explicitly.
+- Summary and folder breakdown update progressively, with searchable, sortable large-file results and a selected-file inspector.
+- The scanner reads metadata, not content, on one utility-priority queue. It retains the largest 5,000 matching entries (100 MB logical or allocated minimum), and aggregates smaller entries by top-level folders. The bounded snapshot is saved as private local JSON on completion; Clear saved scan removes it. No persistent database or background index is needed.
+- Directory symlinks, separate mounted volumes, Trash and standard cloud storage directories are skipped. Unavailable entries are counted, not silently reported as scanned. Full Disk Access may be needed for protected directories; no elevation is requested.
+- Results show logical and allocated bytes separately, with creation, modification and optional access metadata. Access date is not a reliable last-used signal. Allocated totals are approximate and may include shared/hard-linked blocks (or logical fallback when allocated size is unavailable); nothing guarantees reclaimable bytes.
+- Finder reveal works for selected rows. Trash is opt-in, requires confirmation, fresh results, regular files within the user's home, and unchanged identity/size/modification date. System/application data and selected sensitive locations are excluded. DiskPulse never empties Trash. Rescan after an action.
+- This release uses scoped direct scans rather than Spotlight, so it avoids dependence on index coverage. It doesn't yet detect duplicates or track historical growth.
+
+## Development
+
+```sh
+make test-diskpulse
+make test-pulsehub
+make install-diskpulse
+open ~/.local/opt/DiskPulse.app
+```
+
+The scanner tests use temporary fixture files, not personal data. Native UI build needs macOS/Swift CLT. Validate normal and dark appearance, resize, keyboard multi-selection, cancel, empty results and denied folders on a Mac. Installing does not start the app.

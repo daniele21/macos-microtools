@@ -556,10 +556,10 @@ test-pulse-telemetry: | bin
 .PHONY: test-macos-target
 test-macos-target:
 	@set -e; for arch in arm64 x86_64; do \
-		plan="$$( $(MAKE) -n -B HOST_OS=Darwin MACOS_ARCH=$$arch SWIFTC=__pulse_swiftc__ build-menumeter bin/TerminalClip.app/Contents/MacOS/TerminalClip build-runnerpulse build-displaypulse build-portpulse build-llmpulse build-pulsehub build-linkedinpulse build-whatspulse build-thermalpulse build-powerpulse build-networkpulse )"; \
-		printf '%s\n' "$$plan" | awk -v expected="$$arch-apple-macosx$(MACOS_MIN_VERSION)" '$$1 == "__pulse_swiftc__" { n++; targets=0; for(i=2;i<=NF;i++) if($$i=="-target") { targets++; if($$(i+1)!=expected) bad=1 } if(targets!=1) bad=1 } END { if(n!=13 || bad) { print "Deployment target contract failed: " expected ", compiler invocations=" n > "/dev/stderr"; exit 1 } }'; \
+		plan="$$( $(MAKE) -n -B HOST_OS=Darwin MACOS_ARCH=$$arch SWIFTC=__pulse_swiftc__ build-menumeter bin/TerminalClip.app/Contents/MacOS/TerminalClip build-runnerpulse build-displaypulse build-portpulse build-llmpulse build-pulsehub build-linkedinpulse build-whatspulse build-thermalpulse build-powerpulse build-networkpulse build-diskpulse )"; \
+		printf '%s\n' "$$plan" | awk -v expected="$$arch-apple-macosx$(MACOS_MIN_VERSION)" '$$1 == "__pulse_swiftc__" { n++; targets=0; for(i=2;i<=NF;i++) if($$i=="-target") { targets++; if($$(i+1)!=expected) bad=1 } if(targets!=1) bad=1 } END { if(n!=14 || bad) { print "Deployment target contract failed: " expected ", compiler invocations=" n > "/dev/stderr"; exit 1 } }'; \
 	done
-	@echo "Shared macOS deployment target verified for 13 executables on arm64 and x86_64"
+	@echo "Shared macOS deployment target verified for 14 executables on arm64 and x86_64"
 
 .PHONY: test-menubar-contract
 test-menubar-contract: test-macos-target
@@ -625,3 +625,37 @@ uninstall-networkpulse: disable-networkpulse-login
 	-pkill -x NetworkPulse 2>/dev/null
 	rm -rf "$(NETWORKPULSE_INSTALL)"
 	@echo "NetworkPulse removed (local history retained)"
+
+
+# DiskPulse: foreground-only desktop utility; installing never starts a service.
+.PHONY: build-diskpulse install-diskpulse refresh-diskpulse uninstall-diskpulse test-diskpulse
+DISKPULSE_SOURCES = tools/diskpulse/DiskCore.swift tools/diskpulse/DiskPulse.swift tools/pulsehub/PulseBrand.swift
+DISKPULSE_APP = bin/DiskPulse.app
+DISKPULSE_INSTALL = $(HOME)/.local/opt/DiskPulse.app
+
+bin/DiskPulse.app/Contents/MacOS/DiskPulse: $(DISKPULSE_SOURCES) tools/diskpulse/Info.plist Makefile | bin
+	mkdir -p "$(DISKPULSE_APP)/Contents/MacOS"
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Combine $(DISKPULSE_SOURCES) -o $@
+	cp tools/diskpulse/Info.plist "$(DISKPULSE_APP)/Contents/Info.plist"
+	codesign --force --sign - "$(DISKPULSE_APP)"
+
+build-diskpulse: bin/DiskPulse.app/Contents/MacOS/DiskPulse
+
+test-diskpulse: | bin
+	bash tools/shared/check-swiftui-clt.sh tools/diskpulse/DiskPulse.swift
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) tools/diskpulse/DiskCore.swift tools/diskpulse/tests/main.swift -o bin/diskpulse-tests
+	./bin/diskpulse-tests
+	@if [ "$(HOST_OS)" = Darwin ]; then $(MAKE) build-diskpulse && plutil -lint "$(DISKPULSE_APP)/Contents/Info.plist" && codesign --verify --strict "$(DISKPULSE_APP)"; fi
+
+install-diskpulse: build-diskpulse
+	mkdir -p "$(HOME)/.local/opt"
+	ditto "$(DISKPULSE_APP)" "$(DISKPULSE_INSTALL)"
+
+refresh-diskpulse:
+	@if pgrep -x DiskPulse >/dev/null; then echo 'Quit DiskPulse before refreshing.'; exit 1; fi
+	$(MAKE) -B install-diskpulse
+
+uninstall-diskpulse:
+	@if pgrep -x DiskPulse >/dev/null; then echo 'Quit DiskPulse before uninstalling.'; exit 1; fi
+	rm -rf "$(DISKPULSE_INSTALL)"
+	@echo "DiskPulse removed (saved scan retained)"
