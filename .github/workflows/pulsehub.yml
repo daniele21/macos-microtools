@@ -5,16 +5,14 @@ on:
       - 'tools/pulsehub/**'
       - 'Makefile'
       - '.github/workflows/pulsehub.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'tools/pulsehub/**'
-      - 'Makefile'
-      - '.github/workflows/pulsehub.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
+    # Owner-reviewed same-repository commits are sent directly to local-runner-infra.
+    # Forks and other contributors stay on isolated hosted runners; manual fallback is retained.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login != 'daniele21'
     runs-on: macos-15
     timeout-minutes: 10
     steps:
