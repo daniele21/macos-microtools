@@ -143,3 +143,14 @@ the compact menu-bar popover to connect, disconnect, restart or read logs.
 Install independently with `make install-tunnelpulse` and open
 `~/.local/opt/TunnelPulse.app`. Login launch is optional and opens the utility
 only. See [TunnelPulse setup](tools/tunnelpulse/README.md).
+
+
+## Native CI on the shared Mac
+
+Owner-reviewed same-repository changes use the private Apple Silicon runner fleet in [local-runner-infra](https://github.com/daniele21/local-runner-infra). From its local checkout:
+
+```bash
+bash scripts/request_ci.sh daniele21/macos-microtools feat/my-reviewed-branch
+```
+
+The central workflow validates the exact current branch SHA and runs the source-owned `.github/ci/local-test.sh`, including all eleven native workflow test/build checks and a synthetic PortPulse screenshot. The install smoke uses a temporary HOME, not the live tool installation. Inspect `local-ci/mac` on the exact source SHA and follow its central-run link before merging. Direct requests are explicit (source pushes do not automatically schedule the Mac); all hosted workflows still support manual fallback, and external contributor PRs stay on isolated GitHub-hosted CI. A skipped hosted job is not test evidence. No personal Mac executes fork PR code.
