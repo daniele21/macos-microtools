@@ -86,6 +86,18 @@ struct PulseMenuLayoutTests {
         let smallIcon = item.length
         PulseMenuBar.render(item, content: iconPayload, id: "displaypulse", style: .init(), percent: 125)
         precondition(smallIcon < PulseMenuBar.iconOnlyWidth(icon) && item.length > PulseMenuBar.iconOnlyWidth(icon))
+        // A passive icon-only tool keeps the same width when changing display
+        // mode; the shared renderer and configured size own all geometry.
+        let diskIcon = PulseMenuBar.symbol("internaldrive")!
+        let diskPayload = PulseMenuBar.Content(icon: diskIcon, title: NSAttributedString(string: ""), native: .icon)
+        for percent in [75, 100, 125] {
+            for mode in [PulseAppearanceMode.icon, .value, .both, .native] {
+                var diskStyle = custom
+                diskStyle.mode = mode
+                PulseMenuBar.render(item, content: diskPayload, id: "diskpulse", style: diskStyle, percent: percent)
+                precondition(item.length == PulseMenuBar.nativeInsets + PulseMenuBar.scaledIconWidth(percent))
+            }
+        }
         // A live metric changing by orders of magnitude must not move neighbors.
         let reference = PulseAppearanceItem.networkRateReference
         let samples = [["↓    0B", "↑    0B"], ["↓  2.4M", "↑  128K"],

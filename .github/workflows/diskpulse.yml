@@ -25,4 +25,4 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: make test-diskpulse test-pulsehub test-macos-target
+      - run: make test-diskpulse test-pulsehub test-pulse-appearance test-menubar-layout test-menubar-contract

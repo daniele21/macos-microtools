@@ -9,6 +9,9 @@ struct ToolSpec: Identifiable {
     let loginLabel: String
     var launchMode: String = "background"
     var manualOnly: Bool { launchMode == "manual" }
+    // Launch policy and menu-bar presence are independent capabilities.
+    var manualMenuBar: Bool = false
+    var hasMenuBar: Bool { !manualOnly || manualMenuBar }
 
     // Legacy metadata only; never used as the list of available tools.
     private static let legacy: [ToolSpec] = [
@@ -88,7 +91,8 @@ struct ToolSpec: Identifiable {
             result.append(.init(id: id, name: name,
                 detail: metadata["detail"] ?? old?.detail ?? "macOS utility",
                 symbol: metadata["symbol"] ?? old?.symbol ?? "app",
-                bundle: bundle, loginLabel: label, launchMode: metadata["launchMode"] == "manual" ? "manual" : "background"))
+                bundle: bundle, loginLabel: label, launchMode: metadata["launchMode"] == "manual" ? "manual" : "background",
+                manualMenuBar: metadata["menuBar"] == "true"))
         }
         guard Set(result.map(\.name)).count == result.count,
               Set(result.map(\.loginLabel)).count == result.count,

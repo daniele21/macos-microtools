@@ -72,8 +72,11 @@ final class ToolManager {
     }
     func start(_ tool: ToolSpec) throws {
         guard tool.isInstalled(home: home) else { throw HubFailure.message("Install the tool first.") }
-        guard try matches(tool, in: processes()).isEmpty else { return }
         let location = tool.installedURL(home: home)
+        if try !matches(tool, in: processes()).isEmpty {
+            if tool.manualOnly && tool.bundle != nil { try command("/usr/bin/open", [location.path]) }
+            return
+        }
         if tool.bundle != nil {
             try command("/usr/bin/open", tool.manualOnly ? [location.path] : ["-g", location.path])
         } else {
@@ -321,7 +324,7 @@ final class HubModel: ObservableObject {
                         UserDefaults.standard.set(try JSONEncoder().encode(receipt), forKey: "receipt.\(tool.id)")
                     }
                     return output
-                case "Start": try self.manager.start(tool)
+                case "Start", "Open": try self.manager.start(tool)
                 case "Stop": try self.manager.stop(tool)
                 case "Restart": try self.manager.stop(tool); try self.manager.start(tool)
                 case "Enable login": try self.manager.setLogin(tool, enabled: true)
@@ -372,7 +375,7 @@ struct HubView: View {
             sidebar
             Divider()
             if model.filter == "Appearance" {
-                PulseAppearanceView(tools: model.catalog.filter { !$0.manualOnly }, model: model.appearance)
+                PulseAppearanceView(tools: model.catalog.filter { $0.hasMenuBar }, model: model.appearance)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(PulseBrand.canvas(dark))
             } else {
@@ -556,6 +559,7 @@ struct HubView: View {
         let known = model.statuses[tool.id] != nil
         let available = tool.isAvailable(in: model.root)
         let accent = PulseBrand.module(tool.id, dark: dark)
+        let primaryStop = state.running && !tool.manualOnly
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 Image(systemName: tool.symbol).font(.system(size: 23, weight: .medium))
@@ -579,11 +583,12 @@ struct HubView: View {
             Divider()
             HStack(spacing: 8) {
                 if state.installed {
-                    Button { model.perform(state.running ? "Stop" : "Start", tool: tool) } label: {
-                        Label(state.running ? "Stop" : (tool.manualOnly ? "Open" : "Start"), systemImage: state.running ? "stop.fill" : "play.fill")
-                    }.buttonStyle(.borderedProminent).tint(state.running ? Color.secondary : PulseBrand.action(dark))
+                    Button { model.perform(tool.manualOnly ? "Open" : (primaryStop ? "Stop" : "Start"), tool: tool) } label: {
+                        Label(tool.manualOnly ? "Open" : (primaryStop ? "Stop" : "Start"), systemImage: primaryStop ? "stop.fill" : "play.fill")
+                    }.buttonStyle(.borderedProminent).tint(primaryStop ? Color.secondary : PulseBrand.action(dark))
                     Button(state.update == .available ? "Update" : "Rebuild") { model.perform(state.update == .available ? "Update" : "Rebuild", tool: tool) }.disabled(!available)
                     Menu {
+                        if tool.manualOnly && state.running { Button("Quit") { model.perform("Stop", tool: tool) } }
                         Button("Restart") { model.perform("Restart", tool: tool) }
                         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([tool.installedURL(home: FileManager.default.homeDirectoryForCurrentUser)]) }
                     } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).fixedSize()
