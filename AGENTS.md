@@ -1,0 +1,7 @@
+# macOS Micro-Tools — repository CI
+
+- Native validation is delegated to the central, private `daniele21/local-runner-infra` Apple Silicon Mac runner fleet. Do not configure `self-hosted` labels in this public source repository: registrations are scoped to central.
+- Review all changes before requesting local execution. From the central clone run `bash scripts/request_ci.sh daniele21/macos-microtools <reviewed-main-fix-or-feat-branch>`. This pins the same-repository tip SHA. The private owner-authored direct request is the only supported source trigger; never run untrusted/fork PR code on the shared Mac.
+- Keep `.github/ci/local-test.sh` aligned with native workflow test/build/metadata/screenshot commands. It stages install verification under temporary HOME; never use refresh, uninstall, login item or global installation targets in CI. Do not run live deployment or unrelated model workloads.
+- Require the source exact-commit `local-ci/mac` status and central run/test result. A request accepted or a hosted dispatch passing is not test evidence. Preserve original hosted checks/fallbacks until equivalent local validation is verified; do not silently weaken required checks.
+- The direct route does not automatically trigger on source pushes. An owner/authorized integration must request each reviewed SHA. Central contract: https://github.com/daniele21/local-runner-infra/blob/main/docs/integration-guide.md
