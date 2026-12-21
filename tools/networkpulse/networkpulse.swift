@@ -276,6 +276,7 @@ private final class NetworkArchiveWorker {
 
 private final class NetworkPulseApp: NSObject, NSApplicationDelegate {
     private let item = PulseMenuBar.make(id: "networkpulse")
+    private let traffic = TrafficControl()
     private let popover = NSPopover()
     private let dashboard = NetworkDashboard(nibName: nil, bundle: nil)
     private let explorer = NetworkExplorer()
@@ -353,7 +354,7 @@ private final class NetworkPulseApp: NSObject, NSApplicationDelegate {
     @objc private func willSleep(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            self.sleeping = true; self.sampleGeneration += 1
+            self.traffic.restore(); self.sleeping = true; self.sampleGeneration += 1
             self.linkQueue.async { self.linkMonitor.reset() }
             self.processQueue.async { self.processMonitor.reset() }
             self.connectionQueue.async { self.connectionMonitor.reset() }
@@ -375,6 +376,7 @@ private final class NetworkPulseApp: NSObject, NSApplicationDelegate {
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
     @objc private func tick() {
+        traffic.tick()
         guard !sleeping else { return }
         let generation = sampleGeneration
         let now = ProcessInfo.processInfo.systemUptime
@@ -493,12 +495,14 @@ private final class NetworkPulseApp: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         for (title, selector) in [(compact ? "Show separate download and upload" : "Use compact total traffic", #selector(toggleCompact)),
                                   (historyEnabled ? "Pause history recording" : "Resume history recording", #selector(toggleHistory)),
+                                  ("Temporary bandwidth limits…", #selector(showTrafficControl)),
                                   ("Hide menu item (keep monitoring)", #selector(hideMenu)),
                                   ("Quit NetworkPulse", #selector(quit))] {
             let entry = NSMenuItem(title: title, action: selector, keyEquivalent: ""); entry.target = self; menu.addItem(entry)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.minY), in: sender)
     }
+    @objc private func showTrafficControl() { popover.performClose(nil); traffic.show() }
     @objc private func toggleCompact() { defaults.set(!compact, forKey: "networkpulse.compact"); updateMenu() }
     @objc private func toggleHistory() {
         defaults.set(!historyEnabled, forKey: "networkpulse.history")
@@ -519,7 +523,7 @@ private final class NetworkPulseApp: NSObject, NSApplicationDelegate {
     @objc private func quit() { NSApp.terminate(nil) }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Give normal Quit a bounded attempt to flush recent pending samples.
-        timer?.invalidate(); sampleGeneration += 1
+        traffic.restore(); timer?.invalidate(); sampleGeneration += 1
         let batch = pending; pending.removeAll()
         guard historyEnabled, !batch.isEmpty else { return .terminateNow }
         let group = DispatchGroup(); group.enter()

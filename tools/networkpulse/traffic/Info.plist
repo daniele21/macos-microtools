@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.daniele.networkpulse.traffic</string>
+<key>CFBundleExecutable</key><string>TrafficProvider</string>
+<key>CFBundleName</key><string>NetworkPulse Traffic Control</string>
+<key>CFBundlePackageType</key><string>SYSX</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSSystemExtensionUsageDescription</key><string>Apply optional, temporary bandwidth caps to selected applications.</string>
+<key>NetworkExtension</key><dict>
+<key>NEMachServiceName</key><string>TEAM_ID.com.daniele.networkpulse.traffic</string>
+<key>NEProviderClasses</key><dict><key>com.apple.networkextension.app-proxy</key><string>TrafficProvider.TrafficProvider</string></dict>
+</dict>
+</dict></plist>

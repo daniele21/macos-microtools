@@ -581,19 +581,20 @@ test-pulse-appearance: | bin
 NETWORKPULSE_CORE = tools/networkpulse/NetworkCore.swift tools/networkpulse/NetworkCollectors.swift
 NETWORKPULSE_HISTORY = tools/networkpulse/NetworkHistory.swift
 NETWORKPULSE_SQLITE_FLAGS = $(if $(filter Linux,$(HOST_OS)),-I tools/networkpulse/tests/history/SQLite3) -lsqlite3
-NETWORKPULSE_SOURCES = $(PULSE_MENU_UI) tools/shared/PulsePanel.swift $(NETWORKPULSE_CORE) $(NETWORKPULSE_HISTORY) tools/networkpulse/networkpulse.swift
+NETWORKPULSE_POLICY = tools/networkpulse/TrafficPolicy.swift
+NETWORKPULSE_SOURCES = $(PULSE_MENU_UI) tools/shared/PulsePanel.swift $(NETWORKPULSE_CORE) $(NETWORKPULSE_HISTORY) $(NETWORKPULSE_POLICY) tools/networkpulse/TrafficControl.swift tools/networkpulse/networkpulse.swift
 NETWORKPULSE_APP = bin/NetworkPulse.app
 NETWORKPULSE_INSTALL = $(HOME)/.local/opt/NetworkPulse.app
 
 bin/NetworkPulse.app/Contents/MacOS/NetworkPulse: $(NETWORKPULSE_SOURCES) tools/networkpulse/Info.plist Makefile | bin
 	mkdir -p "$(NETWORKPULSE_APP)/Contents/MacOS"
-	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Combine -lsqlite3 $(NETWORKPULSE_SOURCES) -o $@
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library $(SWIFTFLAGS) -framework AppKit -framework SwiftUI -framework Combine -framework NetworkExtension -framework SystemExtensions -lsqlite3 $(NETWORKPULSE_SOURCES) -o $@
 	cp tools/networkpulse/Info.plist "$(NETWORKPULSE_APP)/Contents/Info.plist"
 	codesign --force --sign - "$(NETWORKPULSE_APP)"
 
 build-networkpulse: bin/NetworkPulse.app/Contents/MacOS/NetworkPulse
 
-test-networkpulse: | bin
+test-networkpulse: test-networkpulse-traffic | bin
 	bash tools/shared/check-swiftui-clt.sh tools/networkpulse/networkpulse.swift
 	$(SWIFTC) $(MACOS_TARGET_FLAGS) $(NETWORKPULSE_CORE) tools/networkpulse/tests/core/main.swift -o bin/networkpulse-core-tests
 	./bin/networkpulse-core-tests
@@ -715,3 +716,19 @@ uninstall-diskpulse:
 	@if pgrep -x DiskPulse >/dev/null; then echo 'Quit DiskPulse before uninstalling.'; exit 1; fi
 	rm -rf "$(DISKPULSE_INSTALL)"
 	@echo "DiskPulse removed (saved scan retained)"
+
+
+# Optional traffic-control edition; no entitlement or system extension is
+# added to the standard ad-hoc PulseHub build. Signing is explicit.
+.PHONY: build-networkpulse-traffic test-networkpulse-traffic
+bin/networkpulse-traffic-provider: $(NETWORKPULSE_POLICY) tools/networkpulse/traffic/TrafficProvider.swift tools/networkpulse/traffic/main.swift Makefile | bin
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) $(SWIFTFLAGS) -module-name TrafficProvider -framework Network -framework NetworkExtension $(filter %.swift,$^) -o $@
+
+build-networkpulse-traffic: build-networkpulse bin/networkpulse-traffic-provider
+	bash tools/networkpulse/traffic/build-signed.sh
+
+test-networkpulse-traffic: | bin
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) $(NETWORKPULSE_POLICY) tools/networkpulse/tests/traffic/main.swift -o bin/networkpulse-traffic-tests
+	./bin/networkpulse-traffic-tests
+	bash -n tools/networkpulse/traffic/build-signed.sh
+	@if [ "$(HOST_OS)" = Darwin ]; then $(MAKE) bin/networkpulse-traffic-provider && plutil -lint tools/networkpulse/traffic/Info.plist tools/networkpulse/traffic/host.entitlements tools/networkpulse/traffic/provider.entitlements; fi
