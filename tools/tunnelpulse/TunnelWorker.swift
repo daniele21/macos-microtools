@@ -37,7 +37,14 @@ enum TunnelWorker {
         guard config.valid else { return 64 }
         // The per-user temporary directory is private on macOS. A guard
         // surviving a UI crash holds the lock until its own child is stopped.
-        let lockPath = FileManager.default.temporaryDirectory.appendingPathComponent("it.pausio.tunnel.worker.lock").path
+        #if TUNNELPULSE_TEST
+        // Only the separately compiled test executable may use its fixture
+        // directory. Shared Mac CI must not compete with a real user's lock.
+        let lockDirectory = URL(fileURLWithPath: args[2]).deletingLastPathComponent()
+        #else
+        let lockDirectory = FileManager.default.temporaryDirectory
+        #endif
+        let lockPath = lockDirectory.appendingPathComponent("it.pausio.tunnel.worker.lock").path
         let fd = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return 73 }
         defer { close(fd) }
@@ -78,3 +85,4 @@ private enum TunnelPulseGuardMain {
         exit(TunnelWorker.run(Array(args.dropFirst())))
     }
 }
+
