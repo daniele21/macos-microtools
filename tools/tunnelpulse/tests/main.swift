@@ -151,8 +151,14 @@ try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: f
 defer { try? FileManager.default.removeItem(at: temp) }
 let script = temp.appendingPathComponent("fixture.sh")
 try """
-test -z "$CONTROL_PLANE_API_KEY" && test -z "$OPENAI_API_KEY" || exit 9
-test "$PWD" = "$1" || exit 8
+if ! test -z "$CONTROL_PLANE_API_KEY" || ! test -z "$OPENAI_API_KEY"; then
+  printf credential > "$1/failure"; exit 9
+fi
+# Darwin can spell the same temp directory as /var or /private/var.
+# Compare filesystem identity instead of the shell's textual PWD.
+if ! test . -ef "$1"; then
+  printf directory > "$1/failure"; exit 8
+fi
 printf x >> "$1/started"
 while test -d "$1" && ! test -e "$1/stop"; do /bin/sleep 0.05; done
 printf x > "$1/stopped"
@@ -169,7 +175,9 @@ let stopped = temp.appendingPathComponent("stopped")
 let limit = Date().addingTimeInterval(4)
 while !FileManager.default.fileExists(atPath: started.path) && Date() < limit { Thread.sleep(forTimeInterval: 0.05) }
 Thread.sleep(forTimeInterval: 0.15)
-check((try? String(contentsOf: started, encoding: .utf8)) == "x", "duplicate launch prevented, environment/cwd isolated")
+let observed = (try? String(contentsOf: started, encoding: .utf8)) ?? "(missing)"
+let fixtureError = (try? String(contentsOf: temp.appendingPathComponent("failure"), encoding: .utf8)) ?? "none"
+check(observed == "x", "service launch fixture: starts=\(observed), failure=\(fixtureError)")
 check(!FileManager.default.fileExists(atPath: stopped.path), "service remains alive")
 try Data().write(to: stop)
 let exitLimit = Date().addingTimeInterval(4)
