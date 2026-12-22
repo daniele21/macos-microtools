@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory(prefix="pausio worker ") as temp:
             until = time.monotonic() + 8
             while not health.exists() and worker.poll() is None and time.monotonic() < until:
                 time.sleep(0.05)
+            assert health.exists(), f"worker exited or timed out before fixture URL (exit={worker.poll()})"
             assert health.read_text() == "http://127.0.0.1:32123"
             duplicate = subprocess.run(command, input=b"", env=env, timeout=8)
             assert duplicate.returncode == 75, duplicate.returncode
@@ -58,3 +59,4 @@ with tempfile.TemporaryDirectory(prefix="pausio worker ") as temp:
                             input=b"", env=env, timeout=8)
     assert result.returncode == 64
 print("Worker lifecycle: launch, duplicate denial, disconnect, restart and bad executable passed.")
+

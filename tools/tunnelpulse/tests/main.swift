@@ -3,6 +3,20 @@ import Foundation
 func check(_ value: @autoclosure () -> Bool, _ message: String) {
     if !value() { fatalError(message) }
 }
+// The Python fixture exercises the real HTTP transport with ephemeral loopback
+// endpoints. No project, tunnel profile or live application is touched.
+if CommandLine.arguments.count == 5 && CommandLine.arguments[1] == "--service-probe" {
+    var config = LocalServiceConfig.suggested(profile: "fixture")
+    config.endpoint = CommandLine.arguments[2]
+    config.marker = CommandLine.arguments[3]
+    let semaphore = DispatchSemaphore(value: 0)
+    var actual: LocalServiceReply?
+    LocalServiceProbe().get(config) { reply in actual = reply; semaphore.signal() }
+    check(semaphore.wait(timeout: .now() + 6) == .success, "bounded service probe")
+    check(actual?.rawValue == CommandLine.arguments[4], "unexpected readiness result: " + (actual?.rawValue ?? "none"))
+    exit(0)
+}
+
 let now = ISO8601DateFormatter().date(from: "2026-12-21T12:00:00Z")!
 func snapshot(ready: Bool = true, live: Bool = true, status: String = "ok",
               state: String = "polling", stamp: String? = "2026-12-21T11:59:55Z",
@@ -61,3 +75,114 @@ check(config.environment(key: "fake")["CONTROL_PLANE_API_KEY"] == "fake", "runti
 check(config.environment(key: "fake")["OPENAI_ADMIN_KEY"] == nil, "no admin credential")
 check(!args.contains("fake"), "key absent from arguments")
 print("Tunnel health, URL, argument and environment contract tests passed.")
+
+
+
+// Optional per-profile local launch and state machine.
+let preset = LocalServiceConfig.suggested(profile: "pausio", home: "/Users/example")
+check(!preset.enabled && preset.executable == "/Users/example/Projects/pausio/.venv/bin/pausio", "Pausio opt-in preset")
+check(preset.arguments == ["studio", "--port", "8765", "--no-open"], "Pausio port matches existing profile")
+check(!LocalServiceConfig.suggested(profile: "other").enabled, "generic default off")
+var service = LocalServiceConfig(enabled: true, executable: "/usr/bin/true", arguments: [],
+                                 directory: "/tmp", endpoint: "http://127.0.0.1:8765/", marker: "ready")
+check(service.valid, "generic local configuration")
+for bad in ["https://127.0.0.1:80/", "http://localhost:80/", "http://127.0.0.1/", "http://127.0.0.1:0/",
+            "http://127.0.0.1:80@evil.example/", "http://evil.example:80/", "http://127.0.0.1:80/?token=x",
+            "http://127.0.0.1:80/#remote", "file:///tmp/x"] {
+    var invalid = service; invalid.endpoint = bad
+    check(invalid.readinessURL == nil, "reject nonlocal/unsafe service endpoint")
+}
+var invalid = service; invalid.executable = "/tmp"
+check(!invalid.valid, "directory cannot be a service executable")
+invalid = service; invalid.marker = ""
+check(!invalid.valid, "require service identity")
+let suite = "TunnelPulse.fixture." + UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+service.save(profile: "fixture", defaults: defaults)
+check(LocalServiceConfig.load(profile: "fixture", defaults: defaults) == service, "profile persistence")
+check(!LocalServiceConfig.load(profile: "other", defaults: defaults).enabled, "profiles isolated")
+setenv("CONTROL_PLANE_API_KEY", "fixture", 1)
+setenv("OPENAI_API_KEY", "fixture", 1)
+check(LocalServiceConfig.environment()["CONTROL_PLANE_API_KEY"] == nil &&
+      LocalServiceConfig.environment()["OPENAI_API_KEY"] == nil, "no tunnel or API credentials to service")
+
+func gateCase(_ replies: [LocalServiceReply], enabled: Bool = true, launchOK: Bool = true,
+              cancel: Bool = false, forceTimeout: Bool = false,
+              expected: LocalServicePhase?, expectedLaunches: Int) {
+    var source = service; source.enabled = enabled
+    var pending = replies
+    var next: [() -> Void] = []
+    var launches = 0
+    var final: LocalServicePhase?
+    let initialTime = Date()
+    var clock = initialTime
+    let gate = LocalServiceGate(probe: { _, done in
+        check(!pending.isEmpty, "unexpected retry")
+        done(pending.removeFirst())
+    }, launch: { _ in launches += 1; return launchOK },
+       schedule: { next.append($0) }, now: { clock })
+    gate.prepare(source, progress: { _ in }, completion: { final = $0 })
+    if cancel { gate.cancel() }
+    if forceTimeout { clock = initialTime.addingTimeInterval(31) }
+    while !next.isEmpty { next.removeFirst()() }
+    check(final == expected && launches == expectedLaunches, "gate result/launch count")
+}
+gateCase([], enabled: false, expected: .disabled, expectedLaunches: 0)
+gateCase([.ready], expected: .ready, expectedLaunches: 0)
+gateCase([.unexpected], expected: .conflict, expectedLaunches: 0)
+gateCase([.unknown], forceTimeout: true, expected: .timeout, expectedLaunches: 0)
+gateCase([.unavailable, .unavailable, .ready], expected: .ready, expectedLaunches: 1)
+gateCase([.unavailable], launchOK: false, expected: .launchFailed, expectedLaunches: 1)
+gateCase([.unavailable], forceTimeout: true, expected: .timeout, expectedLaunches: 1)
+gateCase([.unavailable], cancel: true, expected: nil, expectedLaunches: 1)
+var deferred: ((LocalServiceReply) -> Void)?
+var lateLaunch = false
+let cancelledGate = LocalServiceGate(probe: { _, done in deferred = done },
+                                     launch: { _ in lateLaunch = true; return true })
+cancelledGate.prepare(service, progress: { _ in }, completion: { _ in fatalError("cancelled callback") })
+cancelledGate.cancel()
+deferred?(.unavailable)
+check(!lateLaunch, "cancel before async probe completes")
+
+// Real Process launch, no network/credentials and no live service shutdown.
+let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("tunnel-service-fixture-" + UUID().uuidString)
+try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+defer { try? FileManager.default.removeItem(at: temp) }
+let script = temp.appendingPathComponent("fixture.sh")
+try """
+if ! test -z "$CONTROL_PLANE_API_KEY" || ! test -z "$OPENAI_API_KEY"; then
+  printf credential > "$1/failure"; exit 9
+fi
+# Darwin can spell the same temp directory as /var or /private/var.
+# Compare filesystem identity instead of the shell's textual PWD.
+if ! test . -ef "$1"; then
+  printf directory > "$1/failure"; exit 8
+fi
+printf x >> "$1/started"
+while test -d "$1" && ! test -e "$1/stop"; do /bin/sleep 0.05; done
+printf x > "$1/stopped"
+""".write(to: script, atomically: true, encoding: .utf8)
+var synthetic = service
+synthetic.executable = "/bin/sh"
+synthetic.arguments = [script.path, temp.path]
+synthetic.directory = temp.path
+let launcher = LocalServiceLauncher()
+check(launcher.launch(synthetic) && launcher.launch(synthetic), "single service launch")
+let started = temp.appendingPathComponent("started")
+let stop = temp.appendingPathComponent("stop")
+let stopped = temp.appendingPathComponent("stopped")
+let limit = Date().addingTimeInterval(4)
+while !FileManager.default.fileExists(atPath: started.path) && Date() < limit { Thread.sleep(forTimeInterval: 0.05) }
+Thread.sleep(forTimeInterval: 0.15)
+let observed = (try? String(contentsOf: started, encoding: .utf8)) ?? "(missing)"
+let fixtureError = (try? String(contentsOf: temp.appendingPathComponent("failure"), encoding: .utf8)) ?? "none"
+check(observed == "x", "service launch fixture: starts=\(observed), failure=\(fixtureError)")
+check(!FileManager.default.fileExists(atPath: stopped.path), "service remains alive")
+try Data().write(to: stop)
+let exitLimit = Date().addingTimeInterval(4)
+while !FileManager.default.fileExists(atPath: stopped.path) && Date() < exitLimit { Thread.sleep(forTimeInterval: 0.05) }
+check(FileManager.default.fileExists(atPath: stopped.path), "fixture completed independently")
+unsetenv("CONTROL_PLANE_API_KEY")
+unsetenv("OPENAI_API_KEY")
+print("Local service settings, opt-in, readiness gate, cancellation, timeout, launch and credential isolation tests passed.")
