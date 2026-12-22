@@ -112,7 +112,8 @@ reopens the utility; restart the actual tunnel from its own popover.
 
 Native macOS CI verifies the app and nested helper signatures, synthetic
 health schema, strict loopback URL parsing, runtime-only credentials and
-owned worker start/stop/restart/duplicate handling. PulseHub discovery,
+owned worker start/stop/restart/duplicate handling (the separately compiled
+test guard uses a fixture-only lock, never the active user's lock). PulseHub discovery,
 shared appearance and menu geometry contracts run in existing workflows.
 Service tests use synthetic processes and an ephemeral loopback HTTP fixture:
 opt-in, profile isolation, identity, bounded responses, no redirects,
