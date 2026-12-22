@@ -186,3 +186,30 @@ check(FileManager.default.fileExists(atPath: stopped.path), "fixture completed i
 unsetenv("CONTROL_PLANE_API_KEY")
 unsetenv("OPENAI_API_KEY")
 print("Local service settings, opt-in, readiness gate, cancellation, timeout, launch and credential isolation tests passed.")
+
+let descriptor = temp.appendingPathComponent("service.json")
+var dynamic = service
+dynamic.discoveryFile = descriptor.path
+check(dynamic.discoveredEndpoint.1 == .unavailable, "missing discovery permits launch")
+let descriptorJSON = "{\"version\":1,\"pid\":\(ProcessInfo.processInfo.processIdentifier),\"port\":8767}"
+try descriptorJSON.write(to: descriptor, atomically: true, encoding: .utf8)
+try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: descriptor.path)
+check(dynamic.discoveredEndpoint.0?.port == 8767, "resolve actual port instead of configured port")
+try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: descriptor.path)
+check(dynamic.discoveredEndpoint.1 == .unexpected, "reject nonprivate descriptor")
+try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: descriptor.path)
+try Data("{\"version\":1,\"pid\":0,\"port\":8767}".utf8).write(to: descriptor)
+check(dynamic.discoveredEndpoint.1 == .unexpected, "reject invalid PID")
+try FileManager.default.removeItem(at: descriptor)
+try FileManager.default.createSymbolicLink(at: descriptor, withDestinationURL: script)
+check(dynamic.discoveredEndpoint.1 == .unexpected, "reject descriptor symlink")
+dynamic.discoveryFile = nil
+check(dynamic.discoveredEndpoint.0?.port == 8765, "fixed port remains available")
+var exitQueue: [() -> Void] = []
+var exitResult: LocalServicePhase?
+let exitGate = LocalServiceGate(probe: { _, done in done(.unavailable) },
+    launch: { _ in true }, schedule: { exitQueue.append($0) }, exited: { true })
+exitGate.prepare(service, progress: { _ in }, completion: { exitResult = $0 })
+exitQueue.removeFirst()()
+check(exitResult == .launchFailed, "detect early process exit without waiting for timeout")
+print("Dynamic descriptor validation and early exit tests passed.")

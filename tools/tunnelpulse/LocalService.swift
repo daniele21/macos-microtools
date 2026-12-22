@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 // Local operator configuration only; never supplied by a tunnel request.
 // No shell expansion, remote URLs, secrets, or automatic login launch.
@@ -9,6 +10,8 @@ struct LocalServiceConfig: Codable, Equatable {
     var directory: String
     var endpoint: String
     var marker: String
+    var discoveryFile: String? = nil
+    var timeoutSeconds: Int? = nil
 
     static func suggested(profile: String, home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> Self {
         if profile == "pausio" {
@@ -16,7 +19,8 @@ struct LocalServiceConfig: Codable, Equatable {
             return Self(enabled: false, executable: repo + "/.venv/bin/pausio",
                         arguments: ["studio", "--port", "8765", "--no-open"],
                         directory: repo, endpoint: "http://127.0.0.1:8765/",
-                        marker: "Studio · Pausio")
+                        marker: "Studio · Pausio",
+                        discoveryFile: home + "/Library/Application Support/Pausio/Studio/service.json")
         }
         return Self(enabled: false, executable: "", arguments: [], directory: "",
                     endpoint: "", marker: "")
@@ -32,6 +36,35 @@ struct LocalServiceConfig: Codable, Equatable {
         return parts.url
     }
 
+    // The operator selects one local descriptor. It cannot supply an executable,
+    // a hostname, a URL, or credentials. An invalid descriptor fails closed.
+    var discoveredEndpoint: (URL?, LocalServiceReply?) {
+        guard let file = discoveryFile, !file.isEmpty else { return (readinessURL, nil) }
+        let fd = open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return (nil, errno == ENOENT ? .unavailable : .unexpected) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              info.st_uid == getuid(), (info.st_mode & 0o077) == 0,
+              info.st_size <= 1024, let data = try? handle.read(upToCount: 1025),
+              data.count <= 1024,
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(raw.keys) == Set(["version", "pid", "port"]),
+              let value = try? JSONDecoder().decode(ServiceDescriptor.self, from: data),
+              value.version == 1, value.pid > 0, (1...65535).contains(value.port),
+              var parts = readinessURL.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) })
+        else { return (nil, .unexpected) }
+        guard kill(value.pid, 0) == 0 else { return (nil, errno == ESRCH ? .unavailable : .unexpected) }
+        parts.port = value.port
+        return (parts.url, nil)
+    }
+
+    private struct ServiceDescriptor: Decodable {
+        let version: Int
+        let pid: Int32
+        let port: Int
+    }
+
     private static func clean(_ value: String, limit: Int) -> Bool {
         value.utf8.count <= limit && !value.contains("\u{0}") && !value.contains("\n") && !value.contains("\r")
     }
@@ -41,6 +74,8 @@ struct LocalServiceConfig: Codable, Equatable {
               FileManager.default.isExecutableFile(atPath: executable),
               arguments.count <= 64, arguments.allSatisfy({ Self.clean($0, limit: 4096) }),
               directory.hasPrefix("/"), Self.clean(directory, limit: 4096),
+              (discoveryFile == nil || discoveryFile == "" || (discoveryFile!.hasPrefix("/") && Self.clean(discoveryFile!, limit: 4096))),
+              (10...180).contains(timeoutSeconds ?? 30),
               readinessURL != nil, !marker.isEmpty, Self.clean(marker, limit: 256) else { return false }
         var executableDirectory: ObjCBool = false
         var isDirectory: ObjCBool = false
@@ -88,9 +123,13 @@ final class LocalServiceProbe: NSObject, URLSessionDataDelegate, @unchecked Send
     private var result: LocalServiceReply?
     private var completion: ((LocalServiceReply) -> Void)?
     private var session: URLSession?
+    private var discovered = false
 
     func get(_ config: LocalServiceConfig, completion: @escaping (LocalServiceReply) -> Void) {
-        guard let url = config.readinessURL, !config.marker.isEmpty,
+        let (resolved, failure) = config.discoveredEndpoint
+        if let failure { completion(failure); return }
+        discovered = !(config.discoveryFile ?? "").isEmpty
+        guard let url = resolved, !config.marker.isEmpty,
               config.marker.utf8.count <= 256 else { completion(.unexpected); return }
         self.completion = completion
         self.marker = Data(config.marker.utf8)
@@ -132,7 +171,7 @@ final class LocalServiceProbe: NSObject, URLSessionDataDelegate, @unchecked Send
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         let reply: LocalServiceReply
         if let result { reply = result }
-        else if let urlError = error as? URLError, urlError.code == .cannotConnectToHost { reply = .unavailable }
+        else if let urlError = error as? URLError, urlError.code == .cannotConnectToHost { reply = discovered ? .unknown : .unavailable }
         else if error != nil { reply = .unknown }
         else { reply = .unexpected }
         bytes.removeAll()
@@ -148,21 +187,71 @@ final class LocalServiceProbe: NSObject, URLSessionDataDelegate, @unchecked Send
 // launches while the app lives; never adopt/terminate an existing service.
 final class LocalServiceLauncher {
     private var children: [(LocalServiceConfig, Process)] = []
+    private let logLock = NSLock()
+    private var output = Data()
+    private var events: [String] = []
+    private var lastProcess: Process?
+    private var logPipe: Pipe?
+
+    func diagnostic() -> String {
+        logLock.lock()
+        defer { logLock.unlock() }
+        var lines = events
+        if let child = lastProcess {
+            lines.append(child.isRunning ? "PID \(child.processIdentifier) · in esecuzione" :
+                         "PID \(child.processIdentifier) · uscita \(child.terminationStatus)")
+        }
+        let tail = String(decoding: output, as: UTF8.self)
+        if !tail.isEmpty { lines.append(tail) }
+        return lines.joined(separator: "\n")
+    }
+
+    var exited: Bool { lastProcess.map { !$0.isRunning } ?? false }
+
+    private func appendOutput(_ data: Data) {
+        logLock.lock()
+        defer { logLock.unlock() }
+        output.append(data)
+        if output.count > 16_384 { output.removeFirst(output.count - 16_384) }
+    }
 
     func launch(_ config: LocalServiceConfig) -> Bool {
         children.removeAll { !$0.1.isRunning }
-        if children.contains(where: { $0.0.sameCommand(as: config) }) { return true }
+        if let existing = children.first(where: { $0.0.sameCommand(as: config) }) { lastProcess = existing.1; return true }
         guard config.valid else { return false }
+        lastProcess = nil
         let child = Process()
         child.executableURL = URL(fileURLWithPath: config.executable)
         child.arguments = config.arguments
         child.currentDirectoryURL = URL(fileURLWithPath: config.directory, isDirectory: true)
         child.environment = LocalServiceConfig.environment()
         child.standardInput = FileHandle.nullDevice
-        child.standardOutput = FileHandle.nullDevice
-        child.standardError = FileHandle.nullDevice
-        do { try child.run(); children.append((config, child)); return true }
-        catch { return false }
+        // Keep only a bounded local startup tail, never tunnel or persist it.
+        let pipe = Pipe()
+        child.standardOutput = pipe
+        child.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil; return }
+            self?.appendOutput(data)
+        }
+        logLock.lock()
+        output.removeAll()
+        events = ["Avvio del servizio locale"]
+        logLock.unlock()
+        do {
+            try child.run()
+            lastProcess = child
+            logPipe = pipe
+            children.append((config, child))
+            return true
+        } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            logLock.lock()
+            events.append("Impossibile avviare il processo")
+            logLock.unlock()
+            return false
+        }
     }
 }
 
@@ -185,17 +274,19 @@ final class LocalServiceGate {
     private let probe: Probe
     private let launch: (LocalServiceConfig) -> Bool
     private let schedule: Scheduler
+    private let exited: () -> Bool
     private let now: () -> Date
     private var epoch = UUID()
     private var attempted = false
 
     init(probe: @escaping Probe, launch: @escaping (LocalServiceConfig) -> Bool,
          schedule: @escaping Scheduler = { action in DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: action) },
-         now: @escaping () -> Date = Date.init) {
+         now: @escaping () -> Date = Date.init, exited: @escaping () -> Bool = { false }) {
         self.probe = probe
         self.launch = launch
         self.schedule = schedule
         self.now = now
+        self.exited = exited
     }
 
     func cancel() { epoch = UUID() }
@@ -207,7 +298,7 @@ final class LocalServiceGate {
         guard config.enabled else { completion(.disabled); return }
         guard config.valid else { completion(.launchFailed); return }
         let token = epoch
-        let deadline = now().addingTimeInterval(30)
+        let deadline = now().addingTimeInterval(TimeInterval(config.timeoutSeconds ?? 30))
         progress(.checking)
         check(config, token: token, deadline: deadline, progress: progress, completion: completion)
     }
@@ -221,6 +312,7 @@ final class LocalServiceGate {
             guard let self, self.epoch == token else { return }
             if reply == .ready { completion(.ready); return }
             if reply == .unexpected { completion(.conflict); return }
+            if self.attempted && self.exited() { completion(.launchFailed); return }
             if self.now() >= deadline { completion(.timeout); return }
             if reply == .unavailable && !self.attempted {
                 self.attempted = true
