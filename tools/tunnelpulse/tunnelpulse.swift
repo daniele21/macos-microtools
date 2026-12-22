@@ -13,6 +13,21 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
     private let heading = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
+    private let serviceLabel = NSTextField(wrappingLabelWithString: "")
+    private var serviceItem: NSButton!
+    private var openServiceItem: NSButton!
+    private var preparing = false
+    private var serviceInFlight = false
+    private var servicePhase: LocalServicePhase = .disabled
+    private var serviceConfig: LocalServiceConfig {
+        LocalServiceConfig.load(profile: config.profile, defaults: defaults)
+    }
+    private let serviceLauncher = LocalServiceLauncher()
+    private lazy var serviceGate = LocalServiceGate(probe: { config, completion in
+        LocalServiceProbe().get(config) { reply in
+            DispatchQueue.main.async { completion(reply) }
+        }
+    }, launch: { [weak self] config in self?.serviceLauncher.launch(config) ?? false })
     private var connectItem: NSButton!
     private var restartItem: NSButton!
     private var dashboardItem: NSButton!
@@ -49,14 +64,20 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         restartItem = button("Riavvia", #selector(restart))
         dashboardItem = button("Log tunnel", #selector(dashboard))
         settingsItem = button("Impostazioni…", #selector(settings))
+        serviceItem = button("Servizio locale…", #selector(serviceSettings))
+        openServiceItem = button("Apri", #selector(openService))
+        serviceLabel.font = .systemFont(ofSize: 11)
+        serviceLabel.textColor = .secondaryLabelColor
+        servicePhase = serviceConfig.enabled ? .unchecked : .disabled
         let actions = PulsePanel.row([connectItem, restartItem])
         actions.distribution = .fillEqually
         let logs = PulsePanel.row([dashboardItem, button("Diagnostica", #selector(diagnostics))])
         logs.distribution = .fillEqually
         let layout = PulsePanel.column([
             PulsePanel.row([title, PulsePanel.spacer(), settingsItem]),
-            PulsePanel.inset(PulsePanel.column([heading, detail, message], spacing: 5), padding: 10),
-            actions, logs, PulsePanel.row([PulsePanel.spacer(), button("Esci", #selector(quit))])
+            PulsePanel.inset(PulsePanel.column([heading, detail, serviceLabel, message], spacing: 5), padding: 10),
+            actions, PulsePanel.row([serviceItem, openServiceItem]), logs,
+            PulsePanel.row([PulsePanel.spacer(), button("Esci", #selector(quit))])
         ], spacing: 9)
         PulsePanel.pin(layout, in: root, width: 310, padding: 12)
         panel.view = root
@@ -113,10 +134,15 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
             detail.stringValue = "Profilo: " + config.profile
         }
         message.stringValue = note.isEmpty ? (state == .connected ? "Polling OpenAI confermato." : state == .disconnected ? "Connessione disponibile su richiesta." : "Controllo della connessione locale.") : note
-        connectItem.title = process == nil ? "Connetti" : "Disconnetti"
+        let service = serviceConfig
+        serviceLabel.stringValue = "Servizio locale: " + (service.enabled ? servicePhase.rawValue : LocalServicePhase.disabled.rawValue)
+        serviceLabel.textColor = service.enabled && servicePhase == .ready ? .systemGreen : .secondaryLabelColor
+        connectItem.title = preparing ? "Annulla" : (process == nil ? "Connetti" : "Disconnetti")
         connectItem.isEnabled = state != .stopping && !quitting
         restartItem.isEnabled = process != nil && state != .stopping && !quitting
-        settingsItem.isEnabled = process == nil && !quitting
+        settingsItem.isEnabled = process == nil && !preparing && !quitting
+        serviceItem.isEnabled = settingsItem.isEnabled
+        openServiceItem.isEnabled = service.enabled && service.readinessURL != nil && !quitting
         dashboardItem.isEnabled = currentBase != nil && state != .stopping
         if popover.isShown {
             panel.view.layoutSubtreeIfNeeded()
@@ -124,15 +150,40 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func toggle() { process == nil ? start() : stop() }
+    @objc private func toggle() { process == nil && !preparing ? start() : stop() }
 
     private func start() {
-        guard process == nil, !quitting else { return }
+        guard process == nil, !preparing, !quitting else { return }
         guard config.valid else {
             transition(.failed, "Configura il percorso del client e il profilo.")
             settings()
             return
         }
+        let service = serviceConfig
+        guard service.enabled else { startTunnel(); return }
+        preparing = true
+        serviceGate.prepare(service, progress: { [weak self] phase in
+            guard let self else { return }
+            self.servicePhase = phase
+            self.transition(.starting, phase == .starting ? "Avvio del servizio locale…" : "Verifica dell'endpoint locale…")
+        }, completion: { [weak self] phase in
+            guard let self, self.preparing, !self.quitting else { return }
+            self.preparing = false
+            self.servicePhase = phase
+            switch phase {
+            case .ready: self.startTunnel()
+            case .conflict:
+                self.transition(.failed, "La porta risponde ma il servizio non corrisponde. Nessun avvio.")
+            case .launchFailed:
+                self.transition(.failed, "Impossibile avviare il servizio. Verifica eseguibile e cartella.")
+            default:
+                self.transition(.failed, "Servizio non disponibile sulla porta configurata. Verifica che coincida con il profilo MCP e riprova.")
+            }
+        })
+    }
+
+    private func startTunnel() {
+        guard process == nil, !quitting else { return }
         let key: String?
         do { key = try RuntimeKey.read(config.profile) }
         catch { transition(.failed, "Keychain non accessibile. Controlla Impostazioni."); return }
@@ -177,7 +228,16 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
     }
 
     private func stop() {
+        if preparing {
+            preparing = false
+            serviceGate.cancel()
+            servicePhase = .unchecked
+            transition(.disconnected, "Avvio del tunnel annullato. Il servizio non viene arrestato.")
+            return
+        }
         guard process != nil else { return }
+        serviceInFlight = false
+        servicePhase = serviceConfig.enabled ? .unchecked : .disabled
         transition(.stopping)
         currentBase = nil
         generation = UUID()
@@ -204,6 +264,8 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         started = nil
         generation = UUID()
         inFlight = false
+        serviceInFlight = false
+        servicePhase = serviceConfig.enabled ? .unchecked : .disabled
         let restart = restartPending
         restartPending = false
         if expected { transition(.disconnected) }
@@ -214,8 +276,26 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         else if restart { start() }
     }
 
+    private func pollService() {
+        let config = serviceConfig
+        guard config.enabled, process?.isRunning == true, state != .stopping, !serviceInFlight else { return }
+        serviceInFlight = true
+        let epoch = generation
+        LocalServiceProbe().get(config) { [weak self] reply in
+            DispatchQueue.main.async {
+                guard let self, self.generation == epoch, self.process?.isRunning == true else { return }
+                self.serviceInFlight = false
+                self.servicePhase = reply == .ready ? .ready : (reply == .unexpected ? .conflict : .timeout)
+                if self.servicePhase != .ready && self.state == .connected {
+                    self.transition(.degraded, "Tunnel attivo, ma servizio locale non disponibile.")
+                } else { self.updateMenu() }
+            }
+        }
+    }
+
     private func poll() {
         updateMenu()
+        pollService()
         guard process?.isRunning == true, state != .stopping, !inFlight,
               let directory = runDirectory else { return }
         let urlFile = directory.appendingPathComponent("health.url")
@@ -237,7 +317,11 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
                 guard let self, self.generation == epoch, self.process?.isRunning == true else { return }
                 self.inFlight = false
                 let status = bytes.map { TunnelHealth.assess($0) } ?? .degraded
-                if status == .connected { self.transition(.connected) }
+                if status == .connected {
+                    if self.serviceConfig.enabled && self.servicePhase != .ready {
+                        self.transition(.degraded, "Tunnel attivo, ma servizio locale non disponibile.")
+                    } else { self.transition(.connected) }
+                }
                 else if let started = self.started, Date().timeIntervalSince(started) < 15, self.state == .starting {
                     self.transition(.starting)
                 } else {
@@ -266,8 +350,73 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
 
+    @objc private func openService() {
+        guard serviceConfig.enabled, let url = serviceConfig.readinessURL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func serviceSettings() {
+        guard process == nil, !preparing else { return }
+        popover.performClose(nil)
+        let saved = serviceConfig
+        let enabled = NSButton(checkboxWithTitle: "Avvia il servizio locale alla connessione", target: nil, action: nil)
+        enabled.state = saved.enabled ? .on : .off
+        let executable = NSTextField(string: saved.executable)
+        let directory = NSTextField(string: saved.directory)
+        let endpoint = NSTextField(string: saved.endpoint)
+        let marker = NSTextField(string: saved.marker)
+        endpoint.placeholderString = "http://127.0.0.1:8765/"
+        marker.placeholderString = "Testo identificativo della risposta HTTP"
+        let args = NSTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 74))
+        args.isRichText = false
+        args.isAutomaticQuoteSubstitutionEnabled = false
+        args.isAutomaticDashSubstitutionEnabled = false
+        args.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        args.string = saved.arguments.joined(separator: "\n")
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: 74))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        scroll.documentView = args
+        let fields = NSStackView(views: [
+            enabled, NSTextField(labelWithString: "Eseguibile (percorso assoluto)"), executable,
+            NSTextField(labelWithString: "Argomenti (uno per riga, senza virgolette di shell)"), scroll,
+            NSTextField(labelWithString: "Cartella di lavoro (percorso assoluto)"), directory,
+            NSTextField(labelWithString: "Endpoint HTTP locale (stessa porta del profilo MCP)"), endpoint,
+            NSTextField(labelWithString: "Testo identificativo del servizio"), marker
+        ])
+        fields.orientation = .vertical
+        fields.alignment = .leading
+        fields.spacing = 5
+        fields.frame = NSRect(x: 0, y: 0, width: 445, height: 330)
+        for field in [executable, directory, endpoint, marker] {
+            field.widthAnchor.constraint(equalToConstant: 440).isActive = true
+        }
+        scroll.widthAnchor.constraint(equalToConstant: 440).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 74).isActive = true
+        let alert = NSAlert()
+        alert.messageText = "Servizio locale · " + config.profile
+        alert.informativeText = "Opzionale. Controlla il servizio prima di collegare il tunnel. Se già attivo, non lo riavvia. Disconnettere il tunnel non chiude il servizio. Non inserire credenziali negli argomenti."
+        alert.accessoryView = fields
+        alert.addButton(withTitle: "Salva")
+        alert.addButton(withTitle: "Annulla")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let candidate = LocalServiceConfig(enabled: enabled.state == .on,
+                                           executable: executable.stringValue,
+                                           arguments: args.string.components(separatedBy: .newlines).filter { !$0.isEmpty },
+                                           directory: directory.stringValue, endpoint: endpoint.stringValue,
+                                           marker: marker.stringValue)
+        guard !candidate.enabled || candidate.valid else {
+            transition(.failed, "Configurazione servizio non valida. Usa percorsi assoluti esistenti, endpoint 127.0.0.1 con porta e testo identificativo.")
+            return
+        }
+        candidate.save(profile: config.profile, defaults: defaults)
+        servicePhase = candidate.enabled ? .unchecked : .disabled
+        transition(.disconnected)
+    }
+
     @objc private func settings() {
-        guard process == nil else { return }
+        guard process == nil, !preparing else { return }
         popover.performClose(nil)
         let binary = NSTextField(string: config.binary)
         let profile = NSTextField(string: config.profile)
@@ -300,12 +449,17 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         } catch { transition(.failed, "Impossibile aggiornare il Keychain."); return }
         defaults.set(candidate.binary, forKey: "binary")
         defaults.set(candidate.profile, forKey: "profile")
+        servicePhase = serviceConfig.enabled ? .unchecked : .disabled
         transition(.disconnected)
     }
 
     @objc private func quit() { NSApplication.shared.terminate(nil) }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if preparing {
+            preparing = false
+            serviceGate.cancel()
+        }
         guard process != nil else { return .terminateNow }
         quitting = true
         restartPending = false
@@ -324,3 +478,4 @@ private enum TunnelPulseMain {
         application.run()
     }
 }
+
