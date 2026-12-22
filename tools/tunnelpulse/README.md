@@ -1,8 +1,8 @@
 # TunnelPulse
 
 Small native macOS 13+ menu-bar utility for an existing OpenAI Secure MCP
-Tunnel profile. Default profile: `pausio`. No Studio/video management or
-new network service. The official `tunnel-client` is installed separately.
+Tunnel profile. Default profile: `pausio`. Optional local service launch
+on connect; no Studio/video management or new network service. The official `tunnel-client` is installed separately.
 
 ## Install from PulseHub
 
@@ -30,8 +30,47 @@ Install the official full [tunnel-client](https://github.com/openai/tunnel-clien
 and configure the existing secure named profile per the
 [OpenAI guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels).
 Use Pausio's local stdio MCP bridge as the target, not Studio HTTP. Studio
-should already be running with the same port as in the profile. Stop any
-other process running that tunnel profile first.
+must use the same port as in the profile. Stop any other process running
+that tunnel profile first.
+
+### Optional: start Studio when connecting
+
+In the popover choose **Servizio locale…**, enable **Avvia il servizio
+locale alla connessione**, check the fields and save. For profile `pausio`
+the preset is initially disabled and prefilled for `~/Projects/pausio`:
+
+| Field | Preset |
+| --- | --- |
+| Executable | Absolute path to `~/Projects/pausio/.venv/bin/pausio` |
+| Arguments (one per line) | `studio`, `--port`, `8765`, `--no-open` |
+| Working directory | Absolute path to `~/Projects/pausio` |
+| Local readiness URL | `http://127.0.0.1:8765/` |
+| Response identity text | `Studio · Pausio` |
+
+Change the paths if Pausio is installed elsewhere. The endpoint must match
+the actual Studio port configured in the existing MCP profile
+(`--studio-port`); choosing a different port requires updating both the
+launch args and readiness URL and the profile. TunnelPulse intentionally
+does not scan ports, adopt an unrelated service, parse credential-bearing
+YAML, or rewrite the bridge profile. A conflicting identity or a readiness
+timeout blocks the tunnel and displays a diagnostic instead of guessing.
+
+Click **Connetti**: a bounded loopback HTTP GET first checks the identity
+of the existing service. If ready, it is reused; if the connection is
+refused, the configured executable is started once with literal arguments
+and a restricted environment, then readiness is retried for up to 30 s
+before starting the tunnel. Other errors do not authorize a launch.
+**Apri** opens the configured local endpoint. The service remains
+independent when disconnecting, restarting or quitting TunnelPulse, even
+if the user cancels preparation. While connected, status is checked
+separately; a lost service degrades the connection but is not automatically
+restarted. No monitoring while disconnected and no launch on login.
+
+Other profiles can configure their own absolute executable, args, working
+directory, explicit loopback endpoint and nonempty identity marker. The
+settings are stored locally per profile; do not put credentials in the
+arguments or endpoint. No shell expansion, remote URLs, redirects, project
+payload logging, or tunnel runtime API key passed to the service.
 
 TunnelPulse discovers the installed client's `run --help` options at launch.
 Older clients (including 0.0.20, which does not recognize `--admin-ui.enabled`)
@@ -75,5 +114,11 @@ Native macOS CI verifies the app and nested helper signatures, synthetic
 health schema, strict loopback URL parsing, runtime-only credentials and
 owned worker start/stop/restart/duplicate handling. PulseHub discovery,
 shared appearance and menu geometry contracts run in existing workflows.
+Service tests use synthetic processes and an ephemeral loopback HTTP fixture:
+opt-in, profile isolation, identity, bounded responses, no redirects,
+launch-on-refusal, duplicate prevention, failures, cancellation, timeout,
+working directory and credential isolation. They do not start an actual
+Pausio instance or expose the machine to a remote tunnel.
 Actual Mac mini menu, Keychain prompt and real account/connector call remain
 manual integration checks.
+
