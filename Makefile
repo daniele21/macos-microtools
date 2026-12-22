@@ -630,7 +630,7 @@ uninstall-networkpulse: disable-networkpulse-login
 .PHONY: build-tunnelpulse test-tunnelpulse install-tunnelpulse refresh-tunnelpulse uninstall-tunnelpulse enable-tunnelpulse-login disable-tunnelpulse-login status-tunnelpulse-login
 TUNNELPULSE_APP = bin/TunnelPulse.app
 TUNNELPULSE_INSTALL = $(HOME)/.local/opt/TunnelPulse.app
-TUNNELPULSE_CORE = tools/tunnelpulse/TunnelHealth.swift tools/tunnelpulse/TunnelConfig.swift
+TUNNELPULSE_CORE = tools/tunnelpulse/TunnelHealth.swift tools/tunnelpulse/TunnelConfig.swift tools/tunnelpulse/LocalService.swift
 
 $(TUNNELPULSE_APP)/Contents/Helpers/TunnelPulseGuard: tools/tunnelpulse/TunnelWorker.swift tools/tunnelpulse/TunnelConfig.swift Makefile | bin
 	mkdir -p "$(TUNNELPULSE_APP)/Contents/Helpers"
@@ -648,6 +648,7 @@ build-tunnelpulse: $(TUNNELPULSE_APP)/Contents/MacOS/TunnelPulse
 test-tunnelpulse: build-tunnelpulse
 	$(SWIFTC) $(MACOS_TARGET_FLAGS) -framework Security $(TUNNELPULSE_CORE) tools/tunnelpulse/tests/main.swift -o bin/tunnelpulse-tests
 	./bin/tunnelpulse-tests
+	python3 tools/tunnelpulse/tests/test_service.py ./bin/tunnelpulse-tests
 	python3 tools/tunnelpulse/tests/test_worker.py "$(TUNNELPULSE_APP)/Contents/Helpers/TunnelPulseGuard"
 	plutil -lint "$(TUNNELPULSE_APP)/Contents/Info.plist"
 	codesign --verify --strict --deep "$(TUNNELPULSE_APP)"
@@ -715,3 +716,4 @@ uninstall-diskpulse:
 	@if pgrep -x DiskPulse >/dev/null; then echo 'Quit DiskPulse before uninstalling.'; exit 1; fi
 	rm -rf "$(DISKPULSE_INSTALL)"
 	@echo "DiskPulse removed (saved scan retained)"
+
