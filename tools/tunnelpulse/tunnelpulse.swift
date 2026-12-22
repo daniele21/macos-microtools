@@ -27,7 +27,7 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         LocalServiceProbe().get(config) { reply in
             DispatchQueue.main.async { completion(reply) }
         }
-    }, launch: { [weak self] config in self?.serviceLauncher.launch(config) ?? false })
+    }, launch: { [weak self] config in self?.serviceLauncher.launch(config) ?? false }, exited: { [weak self] in self?.serviceLauncher.exited ?? false })
     private var connectItem: NSButton!
     private var restartItem: NSButton!
     private var dashboardItem: NSButton!
@@ -77,6 +77,7 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
             PulsePanel.row([title, PulsePanel.spacer(), settingsItem]),
             PulsePanel.inset(PulsePanel.column([heading, detail, serviceLabel, message], spacing: 5), padding: 10),
             actions, PulsePanel.row([serviceItem, openServiceItem]), logs,
+            button("Log servizio locale", #selector(serviceDiagnostics)),
             PulsePanel.row([PulsePanel.spacer(), button("Esci", #selector(quit))])
         ], spacing: 9)
         PulsePanel.pin(layout, in: root, width: 310, padding: 12)
@@ -142,7 +143,7 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         restartItem.isEnabled = process != nil && state != .stopping && !quitting
         settingsItem.isEnabled = process == nil && !preparing && !quitting
         serviceItem.isEnabled = settingsItem.isEnabled
-        openServiceItem.isEnabled = service.enabled && service.readinessURL != nil && !quitting
+        openServiceItem.isEnabled = service.enabled && service.discoveredEndpoint.0 != nil && !quitting
         dashboardItem.isEnabled = currentBase != nil && state != .stopping
         if popover.isShown {
             panel.view.layoutSubtreeIfNeeded()
@@ -175,9 +176,9 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
             case .conflict:
                 self.transition(.failed, "La porta risponde ma il servizio non corrisponde. Nessun avvio.")
             case .launchFailed:
-                self.transition(.failed, "Impossibile avviare il servizio. Verifica eseguibile e cartella.")
+                self.transition(.failed, "Il servizio non è partito o è terminato. Apri Log servizio locale.")
             default:
-                self.transition(.failed, "Servizio non disponibile sulla porta configurata. Verifica che coincida con il profilo MCP e riprova.")
+                self.transition(.failed, "Servizio non raggiungibile entro il timeout. Verifica discovery, endpoint e log del servizio.")
             }
         })
     }
@@ -350,8 +351,27 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         alert.runModal()
     }
 
+    @objc private func serviceDiagnostics() {
+        popover.performClose(nil)
+        let alert = NSAlert()
+        alert.messageText = "Servizio locale · " + config.profile
+        alert.informativeText = "Log locali della sessione (ultimi 16 KiB). Possono contenere percorsi o informazioni private."
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 220))
+        view.isEditable = false
+        view.isSelectable = true
+        view.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        view.string = serviceLauncher.diagnostic()
+        let scroll = NSScrollView(frame: view.frame)
+        scroll.documentView = view
+        scroll.hasVerticalScroller = true
+        alert.accessoryView = scroll
+        alert.addButton(withTitle: "Chiudi")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     @objc private func openService() {
-        guard serviceConfig.enabled, let url = serviceConfig.readinessURL else { return }
+        guard serviceConfig.enabled, let url = serviceConfig.discoveredEndpoint.0 else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -365,6 +385,9 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
         let directory = NSTextField(string: saved.directory)
         let endpoint = NSTextField(string: saved.endpoint)
         let marker = NSTextField(string: saved.marker)
+        let discovery = NSTextField(string: saved.discoveryFile ?? "")
+        let timeout = NSTextField(string: String(saved.timeoutSeconds ?? 30))
+        discovery.placeholderString = "Percorso assoluto service.json (facoltativo)"
         endpoint.placeholderString = "http://127.0.0.1:8765/"
         marker.placeholderString = "Testo identificativo della risposta HTTP"
         let args = NSTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 74))
@@ -381,14 +404,16 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
             enabled, NSTextField(labelWithString: "Eseguibile (percorso assoluto)"), executable,
             NSTextField(labelWithString: "Argomenti (uno per riga, senza virgolette di shell)"), scroll,
             NSTextField(labelWithString: "Cartella di lavoro (percorso assoluto)"), directory,
-            NSTextField(labelWithString: "Endpoint HTTP locale (stessa porta del profilo MCP)"), endpoint,
+            NSTextField(labelWithString: "Endpoint HTTP locale (porta fissa o modello)"), endpoint,
+            NSTextField(labelWithString: "File discovery locale (vuoto = porta fissa)"), discovery,
+            NSTextField(labelWithString: "Timeout avvio (10–180 secondi)"), timeout,
             NSTextField(labelWithString: "Testo identificativo del servizio"), marker
         ])
         fields.orientation = .vertical
         fields.alignment = .leading
         fields.spacing = 5
-        fields.frame = NSRect(x: 0, y: 0, width: 445, height: 330)
-        for field in [executable, directory, endpoint, marker] {
+        fields.frame = NSRect(x: 0, y: 0, width: 445, height: 425)
+        for field in [executable, directory, endpoint, marker, discovery, timeout] {
             field.widthAnchor.constraint(equalToConstant: 440).isActive = true
         }
         scroll.widthAnchor.constraint(equalToConstant: 440).isActive = true
@@ -405,7 +430,9 @@ final class TunnelPulseApp: NSObject, NSApplicationDelegate {
                                            executable: executable.stringValue,
                                            arguments: args.string.components(separatedBy: .newlines).filter { !$0.isEmpty },
                                            directory: directory.stringValue, endpoint: endpoint.stringValue,
-                                           marker: marker.stringValue)
+                                           marker: marker.stringValue,
+                                           discoveryFile: discovery.stringValue.isEmpty ? nil : discovery.stringValue,
+                                           timeoutSeconds: Int(timeout.stringValue) ?? 0)
         guard !candidate.enabled || candidate.valid else {
             transition(.failed, "Configurazione servizio non valida. Usa percorsi assoluti esistenti, endpoint 127.0.0.1 con porta e testo identificativo.")
             return

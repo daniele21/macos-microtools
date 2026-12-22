@@ -123,3 +123,8 @@ Pausio instance or expose the machine to a remote tunnel.
 Actual Mac mini menu, Keychain prompt and real account/connector call remain
 manual integration checks.
 
+
+### Optional dynamic service discovery
+Set **File discovery locale** to an absolute, owner-private regular JSON file containing exactly {"version":1,"pid":123,"port":8767}. The producer writes it atomically, owns its lifecycle, and removes it on graceful shutdown. The port replaces only the port of the configured loopback endpoint; its path and identity marker still apply. A missing/stale descriptor permits launch; malformed or nonprivate files fail closed. No directory scanning, arbitrary URLs or commands from descriptors. Leave the field empty for previous fixed-port behavior. Existing profiles are not silently migrated. The Pausio preset for new profiles points to its private Studio service.json; update Pausio and restart Studio first, and remove the fixed MCP port from the tunnel profile once.
+
+Startup timeout is adjustable from 10–180 seconds. **Log servizio locale** shows the launched PID, exit code and bounded 16 KiB in-memory output tail (local only; may include private service output). No tunnel/API credentials are added to the service environment. Services not launched by TunnelPulse remain untouched.
