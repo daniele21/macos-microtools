@@ -649,7 +649,8 @@ test-tunnelpulse: build-tunnelpulse
 	$(SWIFTC) $(MACOS_TARGET_FLAGS) -framework Security $(TUNNELPULSE_CORE) tools/tunnelpulse/tests/main.swift -o bin/tunnelpulse-tests
 	./bin/tunnelpulse-tests
 	python3 tools/tunnelpulse/tests/test_service.py ./bin/tunnelpulse-tests
-	python3 tools/tunnelpulse/tests/test_worker.py "$(TUNNELPULSE_APP)/Contents/Helpers/TunnelPulseGuard"
+	$(SWIFTC) $(MACOS_TARGET_FLAGS) -parse-as-library -D TUNNELPULSE_TEST -framework Security tools/tunnelpulse/TunnelConfig.swift tools/tunnelpulse/TunnelWorker.swift -o bin/tunnelpulse-guard-tests
+	python3 tools/tunnelpulse/tests/test_worker.py ./bin/tunnelpulse-guard-tests
 	plutil -lint "$(TUNNELPULSE_APP)/Contents/Info.plist"
 	codesign --verify --strict --deep "$(TUNNELPULSE_APP)"
 	bash -n tools/tunnelpulse/login-item.sh
