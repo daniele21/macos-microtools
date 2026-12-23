@@ -77,6 +77,15 @@ every few seconds while the tunnel runs or after **Avvia servizio**; a lost
 service is shown on its own line, does not degrade the tunnel and is not
 automatically restarted. No launch on login.
 
+**Arresta servizio** stops the service only on explicit, confirmed request.
+It signals only processes of the current user whose argv is exactly the
+configured executable plus arguments (allowing one leading interpreter
+argument, as for shebang scripts such as the Pausio venv entry point). This
+also covers a Studio started by an earlier TunnelPulse run or by hand with
+the same command; a service started with different arguments is untouched.
+SIGTERM first, SIGKILL after 5 s only if the same command still runs under
+that PID. The tunnel stays connected.
+
 Other profiles can configure their own absolute executable, args, working
 directory, explicit loopback endpoint and nonempty identity marker. The
 settings are stored locally per profile; do not put credentials in the
@@ -138,4 +147,4 @@ manual integration checks.
 ### Optional dynamic service discovery
 Set **File discovery locale** to an absolute, owner-private regular JSON file containing exactly {"version":1,"pid":123,"port":8767}. The producer writes it atomically, owns its lifecycle, and removes it on graceful shutdown. The port replaces only the port of the configured loopback endpoint; its path and identity marker still apply. A missing/stale descriptor permits launch; malformed or nonprivate files fail closed. No directory scanning, arbitrary URLs or commands from descriptors. Leave the field empty for previous fixed-port behavior. Existing profiles are not silently migrated. The Pausio preset for new profiles points to its private Studio service.json; update Pausio and restart Studio first, and remove the fixed MCP port from the tunnel profile once.
 
-Startup timeout is adjustable from 10–180 seconds. **Log servizio locale** shows the launched PID, exit code and bounded 16 KiB in-memory output tail (local only; may include private service output). No tunnel/API credentials are added to the service environment. Services not launched by TunnelPulse remain untouched.
+Startup timeout is adjustable from 10–180 seconds. **Log servizio locale** shows the launched PID, exit code and bounded 16 KiB in-memory output tail (local only; may include private service output). No tunnel/API credentials are added to the service environment. Disconnecting or quitting never stops the service; only **Arresta servizio** does.
