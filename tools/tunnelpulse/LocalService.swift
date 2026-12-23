@@ -189,7 +189,8 @@ final class LocalServiceProbe: NSObject, URLSessionDataDelegate, @unchecked Send
 
 // Intentionally independent from TunnelPulseGuard. A service is not killed
 // when the tunnel disconnects or when the menu app quits. Track only our
-// launches while the app lives; never adopt/terminate an existing service.
+// launches while the app lives. Stopping is only an explicit user action
+// (LocalServiceProcess.stop), never implied by tunnel or app lifecycle.
 final class LocalServiceLauncher {
     private var children: [(LocalServiceConfig, Process)] = []
     private let logLock = NSLock()
@@ -269,6 +270,83 @@ enum LocalServicePhase: String {
     case conflict = "Endpoint non corrispondente"
     case launchFailed = "Avvio non riuscito"
     case timeout = "Non raggiungibile"
+    case stopping = "Arresto in corso"
+    case stopped = "Arrestato"
+}
+
+// Explicit, user-confirmed stop. Only processes of the current user whose
+// argv is exactly the configured command (optionally after one interpreter
+// argument, as the kernel rewrites for shebang scripts) are signalled. No
+// name/port based matching; the identity is rechecked before every signal.
+enum LocalServiceProcess {
+    static func arguments(of pid: pid_t) -> [String]? {
+        var mib: [Int32] = [CTL_KERN, KERN_ARGMAX]
+        var argmax: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctl(&mib, 2, &argmax, &size, nil, 0) == 0, argmax > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: Int(argmax))
+        mib = [CTL_KERN, KERN_PROCARGS2, pid]
+        size = buffer.count
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 4 else { return nil }
+        let argc = Int(buffer.withUnsafeBytes { $0.load(as: Int32.self) })
+        var index = 4
+        while index < size && buffer[index] != 0 { index += 1 }
+        while index < size && buffer[index] == 0 { index += 1 }
+        var args: [String] = []
+        while args.count < argc && index < size {
+            let start = index
+            while index < size && buffer[index] != 0 { index += 1 }
+            args.append(String(decoding: buffer[start..<index], as: UTF8.self))
+            index += 1
+        }
+        return args.count == argc ? args : nil
+    }
+
+    static func matches(_ argv: [String], _ config: LocalServiceConfig) -> Bool {
+        let command = [config.executable] + config.arguments
+        return argv == command || (argv.count == command.count + 1 && Array(argv.dropFirst()) == command)
+    }
+
+    static func isService(_ pid: pid_t, _ config: LocalServiceConfig) -> Bool {
+        pid > 0 && pid != getpid() && arguments(of: pid).map { matches($0, config) } == true
+    }
+
+    static func find(_ config: LocalServiceConfig) -> [pid_t] {
+        guard config.executable.hasPrefix("/") else { return [] }
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: getuid())]
+        var size = 0
+        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        size += size / 4
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var procs = [kinfo_proc](repeating: kinfo_proc(), count: size / stride)
+        guard sysctl(&mib, 4, &procs, &size, nil, 0) == 0 else { return [] }
+        return procs.prefix(size / stride).map { $0.kp_proc.p_pid }.filter { isService($0, config) }
+    }
+
+    // SIGTERM, then SIGKILL after the grace period only if the same command
+    // still runs under that pid. Completion reports whether all are gone.
+    static func stop(_ pids: [pid_t], _ config: LocalServiceConfig, grace: TimeInterval = 5,
+                     queue: DispatchQueue = .main, completion: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            let targets = pids.filter { isService($0, config) }
+            for pid in targets { kill(pid, SIGTERM) }
+            let deadline = Date().addingTimeInterval(grace)
+            var alive = targets
+            while !alive.isEmpty && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.1)
+                alive = alive.filter { isService($0, config) }
+            }
+            for pid in alive where isService(pid, config) { kill(pid, SIGKILL) }
+            if !alive.isEmpty {
+                let end = Date().addingTimeInterval(2)
+                while !alive.isEmpty && Date() < end {
+                    Thread.sleep(forTimeInterval: 0.1)
+                    alive = alive.filter { isService($0, config) }
+                }
+            }
+            queue.async { completion(alive.isEmpty) }
+        }
+    }
 }
 
 // Main-queue state machine, independently testable with synthetic probes.

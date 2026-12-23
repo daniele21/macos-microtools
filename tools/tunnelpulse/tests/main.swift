@@ -225,3 +225,35 @@ exitGate.prepare(service, progress: { _ in }, completion: { exitResult = $0 })
 exitQueue.removeFirst()()
 check(exitResult == .launchFailed, "detect early process exit without waiting for timeout")
 print("Dynamic descriptor validation and early exit tests passed.")
+
+// Explicit stop: exact command identity only, same user, rechecked before signals.
+var stopTarget = service
+stopTarget.executable = "/bin/sleep"
+stopTarget.arguments = ["47.3131"]
+check(LocalServiceProcess.matches(["/bin/sleep", "47.3131"], stopTarget), "exact argv")
+check(LocalServiceProcess.matches(["/usr/bin/python3", "/bin/sleep", "47.3131"], stopTarget), "shebang interpreter prefix")
+check(!LocalServiceProcess.matches(["/bin/sleep", "47.3131", "extra"], stopTarget), "extra argument rejected")
+check(!LocalServiceProcess.matches(["/a", "/b", "/bin/sleep", "47.3131"], stopTarget), "only one interpreter argument")
+check(!LocalServiceProcess.matches(["sleep", "47.3131"], stopTarget), "no name matching")
+func spawnSleep(_ arg: String) -> Process {
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    child.arguments = [arg]
+    try! child.run()
+    return child
+}
+let target = spawnSleep("47.3131")
+let bystander = spawnSleep("47.3132")
+defer { if bystander.isRunning { bystander.terminate() } }
+Thread.sleep(forTimeInterval: 0.2)
+let found = LocalServiceProcess.find(stopTarget)
+check(found == [target.processIdentifier], "find only the configured command")
+let stopDone = DispatchSemaphore(value: 0)
+var stopResult = false
+LocalServiceProcess.stop(found, stopTarget, grace: 2, queue: .global()) { stopResult = $0; stopDone.signal() }
+check(stopDone.wait(timeout: .now() + 10) == .success && stopResult, "service stopped")
+target.waitUntilExit()
+check(target.terminationReason == .uncaughtSignal && target.terminationStatus == SIGTERM, "graceful SIGTERM first")
+check(bystander.isRunning, "different arguments untouched")
+check(LocalServiceProcess.find(stopTarget).isEmpty, "nothing left to stop")
+print("Local service stop: exact identity, SIGTERM, bystander isolation passed.")
