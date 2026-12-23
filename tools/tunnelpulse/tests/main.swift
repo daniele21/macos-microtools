@@ -102,6 +102,18 @@ defer { defaults.removePersistentDomain(forName: suite) }
 service.save(profile: "fixture", defaults: defaults)
 check(LocalServiceConfig.load(profile: "fixture", defaults: defaults) == service, "profile persistence")
 check(!LocalServiceConfig.load(profile: "other", defaults: defaults).enabled, "profiles isolated")
+// Tunnel and service are decoupled: older saved settings never couple them.
+let legacyService = #"{"enabled":true,"executable":"/usr/bin/true","arguments":[],"directory":"/tmp","endpoint":"http://127.0.0.1:8765/","marker":"ready"}"#
+defaults.set(Data(legacyService.utf8), forKey: "localService.legacy")
+let migrated = LocalServiceConfig.load(profile: "legacy", defaults: defaults)
+check(migrated.enabled && !migrated.startsWithTunnel, "legacy enabled service does not block tunnel-only connect")
+check(!preset.startsWithTunnel && !service.startsWithTunnel, "tunnel-only by default")
+var coupled = service; coupled.startWithTunnel = true
+check(coupled.startsWithTunnel, "explicit opt-in couples service before tunnel")
+coupled.save(profile: "coupled", defaults: defaults)
+check(LocalServiceConfig.load(profile: "coupled", defaults: defaults).startsWithTunnel, "coupling persisted per profile")
+coupled.enabled = false
+check(!coupled.startsWithTunnel, "disabled service never gates the tunnel")
 setenv("CONTROL_PLANE_API_KEY", "fixture", 1)
 setenv("OPENAI_API_KEY", "fixture", 1)
 check(LocalServiceConfig.environment()["CONTROL_PLANE_API_KEY"] == nil &&
