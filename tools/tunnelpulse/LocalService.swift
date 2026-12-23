@@ -12,6 +12,11 @@ struct LocalServiceConfig: Codable, Equatable {
     var marker: String
     var discoveryFile: String? = nil
     var timeoutSeconds: Int? = nil
+    // Opt-in coupling. Missing (older saved settings) means the tunnel and the
+    // service are started independently from their own controls.
+    var startWithTunnel: Bool? = nil
+
+    var startsWithTunnel: Bool { enabled && startWithTunnel == true }
 
     static func suggested(profile: String, home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> Self {
         if profile == "pausio" {

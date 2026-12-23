@@ -1,8 +1,9 @@
 # TunnelPulse
 
 Small native macOS 13+ menu-bar utility for an existing OpenAI Secure MCP
-Tunnel profile. Default profile: `pausio`. Optional local service launch
-on connect; no Studio/video management or new network service. The official `tunnel-client` is installed separately.
+Tunnel profile. Default profile: `pausio`. The tunnel and an optional local
+service (e.g. Pausio Studio) are started independently; no Studio/video
+management or new network service. The official `tunnel-client` is installed separately.
 
 ## Install from PulseHub
 
@@ -33,11 +34,19 @@ Use Pausio's local stdio MCP bridge as the target, not Studio HTTP. Studio
 must use the same port as in the profile. Stop any other process running
 that tunnel profile first.
 
-### Optional: start Studio when connecting
+### Optional: local service, decoupled from the tunnel
 
-In the popover choose **Servizio locale…**, enable **Avvia il servizio
-locale alla connessione**, check the fields and save. For profile `pausio`
-the preset is initially disabled and prefilled for `~/Projects/pausio`:
+**Connetti** starts only the tunnel. The tunnel status (Connesso/amber) never
+depends on the local service. Start Studio separately, before or after the
+tunnel, or not at all.
+
+In the popover choose **Servizio locale…** and enable **Gestisci il servizio
+locale da TunnelPulse**. Then **Avvia servizio** checks/starts it on its own,
+whether the tunnel is connected or not. Optionally enable **Avvia insieme al
+tunnel** to restore one-click behavior: Connetti then waits for the service
+and fails closed if it is not ready. This coupling is off by default and is
+off for settings saved by earlier versions. For profile `pausio` the preset
+is initially disabled and prefilled for `~/Projects/pausio`:
 
 | Field | Preset |
 | --- | --- |
@@ -53,18 +62,20 @@ the actual Studio port configured in the existing MCP profile
 launch args and readiness URL and the profile. TunnelPulse intentionally
 does not scan ports, adopt an unrelated service, parse credential-bearing
 YAML, or rewrite the bridge profile. A conflicting identity or a readiness
-timeout blocks the tunnel and displays a diagnostic instead of guessing.
+timeout is reported on the service line (and blocks the tunnel only when
+coupled) instead of guessing.
 
-Click **Connetti**: a bounded loopback HTTP GET first checks the identity
-of the existing service. If ready, it is reused; if the connection is
+**Avvia servizio** (or a coupled Connetti): a bounded loopback HTTP GET
+first checks the identity of the existing service. If ready, it is reused; if the connection is
 refused, the configured executable is started once with literal arguments
 and a restricted environment, then readiness is retried for up to 30 s
-before starting the tunnel. Other errors do not authorize a launch.
-**Apri** opens the configured local endpoint. The service remains
-independent when disconnecting, restarting or quitting TunnelPulse, even
-if the user cancels preparation. While connected, status is checked
-separately; a lost service degrades the connection but is not automatically
-restarted. No monitoring while disconnected and no launch on login.
+(starting the tunnel afterwards only when coupled). Other errors do not
+authorize a launch. **Apri servizio** opens the configured local endpoint.
+The service remains independent when disconnecting, restarting or quitting
+TunnelPulse, even if the user cancels preparation. Its status is checked
+every few seconds while the tunnel runs or after **Avvia servizio**; a lost
+service is shown on its own line, does not degrade the tunnel and is not
+automatically restarted. No launch on login.
 
 Other profiles can configure their own absolute executable, args, working
 directory, explicit loopback endpoint and nonempty identity marker. The
